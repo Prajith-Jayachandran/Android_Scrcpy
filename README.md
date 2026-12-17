@@ -55,6 +55,10 @@ chmod +x install.sh
 
 The installer automatically verifies platform tools, installs dependencies, builds the production application, and creates native desktop shortcuts for your operating system.
 
+### Integrity testing
+
+Run `./test.sh` to show live progress while it executes `test_suite.py`, every test under `tests/`, and the TypeScript check. Use `./test.sh --live` for read-only checks against a running HTTPS server, or `./test.sh --build` to include the production build and signing step.
+
 If the desktop app does not open, run `aether-mirror` from a terminal. The launcher creates missing Secure Mode certificates, starts the local HTTPS server, and opens the browser only after `/secure/status` is ready. On the first run, create the owner username and password; future launches use those credentials. With the OpenSSL fallback, trust `~/.aether-mirror/localhost.pem` once in the browser; installing mkcert avoids that browser warning.
 
 ---
