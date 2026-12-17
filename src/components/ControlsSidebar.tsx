@@ -348,14 +348,14 @@ export const ControlsSidebar: React.FC<ControlsSidebarProps> = ({
               ? 'bg-purple-500/25 text-purple-200 border border-purple-400/60 shadow-[0_0_15px_rgba(168,85,247,0.3)]'
               : 'text-slate-300 hover:text-purple-300'
           }`}
-          title="Blank physical phone screen while PC stream stays active"
+          title="Dim the phone display while mirroring"
         >
           {privacyMode ? (
             <EyeOff className="w-4 h-4 text-purple-400" />
           ) : (
             <Eye className="w-4 h-4 text-purple-400" />
           )}
-          <span className="font-semibold text-[10px]">Privacy</span>
+          <span className="font-semibold text-[10px]">Dim phone</span>
         </button>
 
         {/* Snapshot */}

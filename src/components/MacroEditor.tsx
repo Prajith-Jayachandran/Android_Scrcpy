@@ -1,5 +1,6 @@
 'use client';
 
+import { MacroLibrary } from './MacroLibrary';
 import React, { useRef, useState } from 'react';
 import {
   Play,
@@ -25,7 +26,23 @@ import {
 } from 'lucide-react';
 import { MacroStep, MacroErrorPolicy, MacroCondition } from '@/lib/types';
 
+function recoveryMessage(message: string) {
+  if (/permission denied|authorize/i.test(message)) return 'Allow USB debugging and touch control on your phone.';
+  if (/legacy|different device/i.test(message)) return 'Export this macro and record it again on this phone.';
+  if (/orientation/i.test(message)) return 'Rotate your phone back to the recorded orientation.';
+  if (/unlock|lock state/i.test(message)) return 'Unlock your phone and try again.';
+  if (/timed out/i.test(message)) return 'Check your phone before retrying. The action may have completed.';
+  if (/expected |foreground|baseline|text missing/i.test(message)) return 'Return to the recorded screen before retrying.';
+  if (/single-device/i.test(message)) return 'Turn off Sync All for this macro.';
+  if (/storage full/i.test(message)) return 'Storage is full. Export your recording before switching devices.';
+  return 'Check the connection and the current screen on your phone.';
+}
+
 interface MacroEditorProps {
+  deviceId:string;
+  onRetry: () => void;
+  onAddAppStep: (type: 'launch_app' | 'wait_for_package') => void;
+  ready: boolean;
   isRecording: boolean;
   isPlaying: boolean;
   steps: MacroStep[];
@@ -65,6 +82,7 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
   currentStepIndex,
   speedMultiplier,
   loopCount,
+  deviceId, ready, onRetry, onAddAppStep,
   targetDeviceName,
   errorPolicy = 'abort_and_home',
   failedStepId,
@@ -100,7 +118,7 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
   const [conditionAction, setConditionAction] = useState<'tap_home' | 'tap_back' | 'skip'>('tap_back');
 
   const handleExportJson = () => {
-    if (steps.length === 0) return;
+    if (steps.length === 0 || !confirm('Export an unencrypted copy? It may include typed text and screenshots.')) return;
     const blob = new Blob([JSON.stringify(steps, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -154,7 +172,7 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
       <div className="absolute top-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-indigo-500/50 to-transparent" />
 
       {/* Header */}
-      <div className="flex items-center justify-between pb-2 border-b border-white/10">
+      <div className="flex flex-wrap gap-2 items-center justify-between pb-2 border-b border-white/10">
         <div className="flex items-center gap-2">
           <h3 className="text-xs font-bold tracking-wider uppercase text-slate-200">
             Workflow Automator
@@ -167,7 +185,7 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
               {targetDeviceName}
             </span>
           )}
-          <span className="text-[10px] text-slate-400 font-mono">Macro</span>
+
         </div>
 
         {isRecording && (
@@ -187,14 +205,17 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
 
       {/* Fail-Safe Alert Banner */}
       {lastErrorMessage && (
-        <div className="p-2.5 rounded-xl bg-red-500/20 border border-red-500/50 text-red-200 text-[11px] flex items-center justify-between animate-pulse">
-          <div className="flex items-center gap-1.5">
-            <ShieldAlert className="w-4 h-4 text-red-400" />
-            <span>{lastErrorMessage}</span>
+        <div role="status" className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-100 text-xs">
+          <div className="flex items-start gap-2">
+            <ShieldAlert className="w-4 h-4 shrink-0" />
+            <span>{recoveryMessage(lastErrorMessage)}</span>
           </div>
-          <span className="text-[9px] bg-red-950/80 px-2 py-0.5 rounded text-red-300 font-mono font-bold">
-            SAFE HOME RESET
-          </span>
+          {failedStepId && steps.some(step => step.id === failedStepId) && (
+            <button type="button" disabled={!ready || isRecording || isPlaying} onClick={onRetry}
+              className="mt-2 rounded-lg bg-amber-400/15 px-3 py-1.5 font-semibold disabled:opacity-50">
+              Retry from failed step
+            </button>
+          )}
         </div>
       )}
 
@@ -204,7 +225,7 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
         {!isRecording ? (
           <button
             onClick={onStartRecording}
-            disabled={isPlaying}
+            disabled={!ready || isPlaying}
             className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/30 font-semibold text-xs transition-all disabled:opacity-40"
           >
             <Circle className="w-3.5 h-3.5 fill-red-400 text-red-400" />
@@ -224,7 +245,7 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
         {!isPlaying ? (
           <button
             onClick={onPlay}
-            disabled={isRecording || steps.length === 0}
+            disabled={!ready || isRecording || steps.length === 0}
             className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-semibold text-xs transition-all disabled:opacity-40 shadow-md shadow-emerald-600/20"
           >
             <Play className="w-3.5 h-3.5 fill-white" />
@@ -317,6 +338,9 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
         )}
       </div>
 
+      {deviceId && <MacroLibrary key={deviceId} deviceId={deviceId} steps={steps}
+        busy={!ready || isPlaying || isRecording} load={onImportSteps}/>}
+
       {/* Step Timeline List */}
       <div className="max-h-36 overflow-y-auto space-y-1 pr-1 custom-scrollbar">
         {steps.length === 0 ? (
@@ -339,12 +363,13 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
                     : 'bg-white/5 border-white/5 text-slate-300'
                 }`}
               >
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap min-w-0 items-center gap-2">
                   <span className="font-mono text-[9px] text-slate-500 w-4">{idx + 1}.</span>
                   {getStepIcon(step.type)}
                   <span className="font-semibold capitalize">
                     {step.type === 'wait_for_text' ? 'Vision Guard' : step.type}
                   </span>
+                  {step.packageName && <span className="truncate max-w-[110px]" title={step.packageName}>{step.packageName}</span>}
                   {step.type === 'tap' && (
                     <span className="text-[10px] font-mono text-slate-400">
                       ({step.x}, {step.y})
@@ -382,7 +407,7 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5">
                   <span className="text-[9px] font-mono text-indigo-300 bg-indigo-950/40 px-1 py-0.5 rounded border border-indigo-800/40">
                     +{step.delayMs}ms
                   </span>
@@ -508,7 +533,13 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
       )}
 
       {/* Advanced Automation Actions Bar */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-1 border-t border-white/10 text-[11px]">
+      <div className="grid grid-cols-2 gap-2 pt-3 border-t border-white/10 text-[11px] [&>button]:justify-center [&>button]:min-h-8">
+        {(['launch_app', 'wait_for_package'] as const).map(type => (
+          <button key={type} disabled={!ready || isPlaying} onClick={() => onAddAppStep(type)}
+            className="rounded-lg border border-indigo-400/20 bg-indigo-500/10 text-indigo-200 hover:bg-indigo-500/20 disabled:opacity-50">
+            {type === 'launch_app' ? '+ Launch app' : '+ Wait for app'}
+          </button>
+        ))}
         {/* Feature #1: Point-and-Click Inspector HUD Toggle */}
         {onToggleInspectMode && (
           <button
@@ -574,7 +605,7 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
           <button
             type="button"
             onClick={onCaptureInstantClip}
-            className={`flex items-center gap-1 px-2 py-1 rounded-lg font-semibold transition-all border whitespace-nowrap ml-auto ${
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg font-semibold transition-all border whitespace-nowrap ${
               isRecordingClip
                 ? 'bg-rose-600 text-white border-rose-400 animate-pulse shadow-md'
                 : 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 border-emerald-500/30'
@@ -588,7 +619,7 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
       </div>
 
       {/* Export / Import & Vision Add Bar */}
-      <div className="flex items-center justify-between pt-1 border-t border-white/10 text-xs">
+      <div className="flex flex-wrap gap-2 items-center justify-between pt-2 border-t border-white/10 text-xs">
         <div className="flex gap-1.5">
           <button
             onClick={handleExportJson}

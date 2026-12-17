@@ -1,4 +1,6 @@
 import { execFile, spawn, ChildProcess } from 'child_process';
+import { contextFrom, displaySize, guard, inputArgs, Size } from '../src/lib/input';
+import type { MacroStep } from '../src/lib/types';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
@@ -13,8 +15,7 @@ export interface DeviceInfo {
 export class AdbManager {
   private adbPath: string;
   private serverJarPath: string;
-  private deviceShells: Map<string, ChildProcess> = new Map();
-  private screenSizeCache: Map<string, { width: number; height: number }> = new Map();
+  private queues = new Map<string, Promise<unknown>>();
 
   constructor() {
     this.adbPath = this.resolveAdbPath();
@@ -53,73 +54,53 @@ export class AdbManager {
     return this.adbPath;
   }
 
-  // Persistent interactive shell per device for zero-latency safe Android input injection
-  private getOrCreateShell(deviceId: string): ChildProcess {
-    const existing = this.deviceShells.get(deviceId);
-    if (existing && !existing.killed && existing.stdin && !existing.stdin.destroyed) {
-      return existing;
-    }
-
-    const shell = spawn(this.adbPath, ['-s', deviceId, 'shell']);
-    shell.stdin?.setDefaultEncoding('utf-8');
-
-    shell.on('exit', () => {
-      this.deviceShells.delete(deviceId);
-    });
-
-    shell.on('error', (err) => {
-      console.error(`[Persistent Shell Error - ${deviceId}]:`, err.message);
-      this.deviceShells.delete(deviceId);
-    });
-
-    this.deviceShells.set(deviceId, shell);
-    return shell;
+  // Serialize each device independently. A failed command must never be retried
+  // after delivery, since doing so could tap a second screen.
+  public async ordered<T>(id: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.queues.get(id);
+    const next = (previous || Promise.resolve()).then(task, task);
+    this.queues.set(id, next);
+    try { return await next; }
+    finally { if (this.queues.get(id) === next) this.queues.delete(id); }
   }
 
-  public closeDeviceShell(deviceId: string): void {
-    const shell = this.deviceShells.get(deviceId);
-    if (shell) {
-      try {
-        shell.stdin?.end();
-        shell.kill();
-      } catch (e) {}
-      this.deviceShells.delete(deviceId);
-    }
-  }
-
-  public closeShell(): void {
-    for (const [, shell] of this.deviceShells) {
-      try {
-        shell.stdin?.end();
-        shell.kill();
-      } catch (e) {}
-    }
-    this.deviceShells.clear();
-  }
-
-  // Query device physical screen dimensions (e.g. 1080x2373) with memoization cache
-  public async getDeviceScreenSize(deviceId: string): Promise<{ width: number; height: number }> {
-    const cached = this.screenSizeCache.get(deviceId);
-    if (cached) return cached;
-
-    return new Promise((resolve) => {
-      execFile(this.adbPath, ['-s', deviceId, 'shell', 'wm', 'size'], (err, stdout) => {
-        if (!err && stdout) {
-          const match = stdout.match(/(?:Override|Physical) size:\s*(\d+)x(\d+)/i);
-          if (match) {
-            const size = {
-              width: parseInt(match[1], 10),
-              height: parseInt(match[2], 10),
-            };
-            this.screenSizeCache.set(deviceId, size);
-            return resolve(size);
-          }
-        }
-        const fallback = { width: 1080, height: 2400 };
-        this.screenSizeCache.set(deviceId, fallback);
-        resolve(fallback);
+  private shell(id: string, ...args: string[]): Promise<string> {
+    return new Promise((resolve, reject) => {
+      execFile(this.adbPath, ['-s', id, 'shell', ...args], { timeout: 8000 }, (err, stdout, stderr) => {
+        const output = stdout + stderr;
+        if (/SecurityException|INJECT_EVENTS|permission (?:denied|denial)/i.test(output))
+          return reject(Error('Permission denied. On Xiaomi check USB debugging (Security settings), then reboot and reconnect.'));
+        if (/unauthorized/i.test(output)) return reject(Error('Authorize USB debugging on the phone'));
+        if (err || /exception|error:|failed|no activities found/i.test(output) && args[0] !== 'wm size')
+          return reject(Error('ADB command failed or timed out. Check device connection and permissions.'));
+        resolve(stdout);
       });
     });
+  }
+
+  public async getDeviceScreenSize(id: string, fallback?: Size): Promise<Size> {
+    return this.context(id).then(({width,height}) => ({width,height})).catch(() => {
+      if (!fallback) throw Error('Display unavailable');
+      return fallback;
+    });
+  }
+
+  public async context(id: string, identifyLauncher = false) {
+    return contextFrom(await this.shell(id, 'wm size',
+      '; dumpsys window | grep -E "Display: mDisplayId=|^ +init=|mCurrentFocus=|^ +(mShowingLockscreen|isStatusBarKeyguard|mKeyguardShowing|mRotation|showing)=";',
+      identifyLauncher ? 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null; true' : 'true'));
+  }
+
+  public async execute(id: string, step: MacroStep, size: Size, replay: boolean, valid: () => boolean) {
+    const ctx = replay ? await this.context(id) : undefined;
+    if (ctx) guard(step, ctx);
+    if (!valid()) throw Error('Stream changed or replay cancelled');
+    await this.shell(id, 'input', ...inputArgs(step, ctx || size));
+  }
+
+  public async launch(id: string, pkg: string) {
+    if (!/^[a-zA-Z][a-zA-Z0-9_.]*$/.test(pkg)) throw Error('Invalid package');
+    await this.shell(id, 'monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1');
   }
 
   public async getDevices(): Promise<DeviceInfo[]> {
@@ -138,6 +119,7 @@ export class AdbManager {
           if (line.startsWith('*')) continue;
           const parts = line.split(/\s+/);
           if (parts.length >= 2) {
+            if (!/\busb:\S+/.test(line) || !/^[\w.-]{1,200}$/.test(parts[0])) continue;
             const id = parts[0];
             const statusStr = parts[1];
             let status: DeviceInfo['status'] = 'unknown';
@@ -174,7 +156,7 @@ export class AdbManager {
         ['-s', deviceId, 'push', this.serverJarPath, '/data/local/tmp/scrcpy-server.jar'],
         (err) => {
           if (err) {
-            console.error(`[ADB] Failed to push scrcpy-server:`, err.message);
+            console.warn('Device setup failed');
             resolve(false);
           } else {
             resolve(true);
@@ -184,20 +166,10 @@ export class AdbManager {
     });
   }
 
-  public async forwardPort(deviceId: string, localPort: number): Promise<boolean> {
-    return new Promise((resolve) => {
-      execFile(
-        this.adbPath,
-        ['-s', deviceId, 'forward', `tcp:${localPort}`, 'localabstract:scrcpy'],
-        (err) => {
-          if (err) {
-            console.error(`[ADB] Failed to forward port ${localPort}:`, err.message);
-            resolve(false);
-          } else {
-            resolve(true);
-          }
-        }
-      );
+  public async forwardPort(deviceId: string, scid: string): Promise<number> {
+    return new Promise(resolve => {
+      execFile(this.adbPath, ['-s', deviceId, 'forward', 'tcp:0', 'localabstract:scrcpy_' + scid],
+        {timeout:8000}, (err, stdout) => resolve(err ? 0 : Number(stdout.trim())));
     });
   }
 
@@ -209,22 +181,7 @@ export class AdbManager {
     });
   }
 
-  // Safely kill any existing scrcpy-server instances on Android
-  public async killAllScrcpyServers(deviceId: string): Promise<void> {
-    return new Promise((resolve) => {
-      execFile(
-        this.adbPath,
-        ['-s', deviceId, 'shell', 'pkill -9 -u shell app_process 2>/dev/null || pkill -9 -f scrcpy 2>/dev/null || true'],
-        () => resolve()
-      );
-    });
-  }
-
-  public spawnServer(deviceId: string): ChildProcess {
-    // 100% Safe Parameters:
-    // - control=false: Prevents ColorOS SecurityException & InputManager DeadObjectException crash
-    // - stay_awake omitted: Prevents ColorOS/Oppo battery thermal watchdog panic
-    // - max_size omitted: Preserves native hardware macroblock alignment on MediaTek chipsets
+  public spawnServer(deviceId: string, scid: string, nativeTouch = false, audio = false): ChildProcess {
     const args = [
       '-s', deviceId,
       'shell',
@@ -235,11 +192,11 @@ export class AdbManager {
       '3.1',
       'tunnel_forward=true',
       'video=true',
-      'audio=true',
-      'audio_codec=raw',
-      'audio_source=playback',
-      'audio_dup=true',
-      'control=false',
+      'scid=' + scid,
+      'audio=' + audio,
+      ...(audio ? ['audio_codec=raw','audio_source=playback','audio_dup=true'] : []),
+      'clipboard_autosync=false',
+      'control=' + nativeTouch,
       'send_dummy_byte=true',
       'send_codec_meta=true',
       'send_frame_meta=true',
@@ -248,80 +205,7 @@ export class AdbManager {
       'max_fps=60'
     ];
 
-    console.log(`[ADB] Starting safe scrcpy-server on ${deviceId}...`);
-    const proc = spawn(this.adbPath, args);
-
-    proc.stdout?.on('data', (data) => {
-      const msg = data.toString().trim();
-      if (msg) console.log(`[scrcpy-server]: ${msg}`);
-    });
-
-    proc.stderr?.on('data', (data) => {
-      const msg = data.toString().trim();
-      if (msg) console.error(`[scrcpy-server error]: ${msg}`);
-    });
-
-    return proc;
-  }
-
-  // Zero-latency input injection using persistent interactive shell pipes
-  public injectKey(deviceId: string, keyCode: number): void {
-    try {
-      const shell = this.getOrCreateShell(deviceId);
-      shell.stdin?.write(`input keyevent ${keyCode}\n`);
-    } catch {
-      execFile(this.adbPath, ['-s', deviceId, 'shell', 'input', 'keyevent', keyCode.toString()], () => {});
-    }
-  }
-
-  public injectText(deviceId: string, text: string): void {
-    const escaped = text.replace(/ /g, '%s').replace(/[^a-zA-Z0-9%s._-]/g, '');
-    if (!escaped) return;
-    try {
-      const shell = this.getOrCreateShell(deviceId);
-      shell.stdin?.write(`input text ${escaped}\n`);
-    } catch {
-      execFile(this.adbPath, ['-s', deviceId, 'shell', 'input', 'text', escaped], () => {});
-    }
-  }
-
-  public injectTap(deviceId: string, x: number, y: number): void {
-    try {
-      const shell = this.getOrCreateShell(deviceId);
-      shell.stdin?.write(`input tap ${Math.round(x)} ${Math.round(y)}\n`);
-    } catch {
-      execFile(
-        this.adbPath,
-        ['-s', deviceId, 'shell', 'input', 'tap', Math.round(x).toString(), Math.round(y).toString()],
-        () => {}
-      );
-    }
-  }
-
-  public injectSwipe(deviceId: string, x1: number, y1: number, x2: number, y2: number, durationMs = 50): void {
-    try {
-      const shell = this.getOrCreateShell(deviceId);
-      shell.stdin?.write(
-        `input swipe ${Math.round(x1)} ${Math.round(y1)} ${Math.round(x2)} ${Math.round(y2)} ${Math.round(durationMs)}\n`
-      );
-    } catch {
-      execFile(
-        this.adbPath,
-        [
-          '-s',
-          deviceId,
-          'shell',
-          'input',
-          'swipe',
-          Math.round(x1).toString(),
-          Math.round(y1).toString(),
-          Math.round(x2).toString(),
-          Math.round(y2).toString(),
-          Math.round(durationMs).toString()
-        ],
-        () => {}
-      );
-    }
+    return spawn(this.adbPath, args, {stdio:'ignore'});
   }
 
   // --------------------------------------------------------------------------
@@ -626,9 +510,10 @@ export class AdbManager {
             const match = stdout.match(/volume is (\d+)/);
             if (match) {
               const vol = parseInt(match[1], 10);
-              if (vol > 0) this.savedDeviceVolumes.set(deviceId, vol);
+              if (vol >= 0) this.savedDeviceVolumes.set(deviceId, vol);
             }
           }
+          if (!this.savedDeviceVolumes.has(deviceId)) return resolve(false);
           execFile(
             this.adbPath,
             [
@@ -648,7 +533,9 @@ export class AdbManager {
 
   public async unmuteDeviceSpeaker(deviceId: string): Promise<boolean> {
     return new Promise((resolve) => {
-      const prev = this.savedDeviceVolumes.get(deviceId) || 100;
+      const prev = this.savedDeviceVolumes.get(deviceId);
+      if (prev === undefined) return resolve(false);
+      this.savedDeviceVolumes.delete(deviceId);
       execFile(
         this.adbPath,
         [
@@ -699,14 +586,9 @@ export class AdbManager {
   // --------------------------------------------------------------------------
   // Feature #7: Auto-Wake, Unlock & Keep-Awake Guard
   // --------------------------------------------------------------------------
-  public async autoWakeAndUnlock(deviceId: string): Promise<boolean> {
-    return new Promise((resolve) => {
-      // Wake up screen (224), wait 150ms, swipe up from bottom center to unlock keyguard
-      const cmd = 'input keyevent 224; sleep 0.15; input swipe 540 1800 540 600 200 2>/dev/null || true';
-      execFile(this.adbPath, ['-s', deviceId, 'shell', cmd], (err) => {
-        resolve(!err);
-      });
-    });
+  public async wakeDevice(deviceId: string): Promise<boolean> {
+    await this.shell(deviceId, 'input', 'keyevent', '224');
+    return true;
   }
 
   public async setKeepAwake(deviceId: string, stayAwake: boolean): Promise<boolean> {

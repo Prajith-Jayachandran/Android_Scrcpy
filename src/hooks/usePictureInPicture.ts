@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useCallback, useRef, useEffect } from 'react';
+import { pixel } from '../lib/input';
 import { StreamMeta } from '@/lib/types';
 
 interface UsePictureInPictureProps {
@@ -162,11 +163,9 @@ export function usePictureInPicture({
 
       const getCanvasCoords = (e: MouseEvent) => {
         const rect = pipCanvas.getBoundingClientRect();
-        const scaleX = pipCanvas.width / rect.width;
-        const scaleY = pipCanvas.height / rect.height;
         return {
-          x: Math.round((e.clientX - rect.left) * scaleX),
-          y: Math.round((e.clientY - rect.top) * scaleY),
+          x: pixel((e.clientX - rect.left) / rect.width, metaRef.current?.physicalWidth || pipCanvas.width),
+          y: pixel((e.clientY - rect.top) / rect.height, metaRef.current?.physicalHeight || pipCanvas.height),
         };
       };
 

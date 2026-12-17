@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { createWorker } from 'tesseract.js';
 
 interface UseCanvasOcrProps {
@@ -14,11 +14,27 @@ export function useCanvasOcr({ canvasRef, onLog }: UseCanvasOcrProps) {
   const [isSnipping, setIsSnipping] = useState<boolean>(false);
   const workerRef = useRef<any>(null);
 
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+      workerRef.current?.terminate();
+      workerRef.current = null;
+    };
+  }, []);
+
   // Lazy-initialize Tesseract worker
   const getWorker = useCallback(async () => {
     if (!workerRef.current) {
       onLog?.('Initializing OCR engine worker...');
-      const worker = await createWorker('eng');
+      const worker = await createWorker('eng',1,{
+        workerPath: location.origin + '/ocr/worker.min.js',
+        corePath: location.origin + '/ocr',
+        langPath: location.origin + '/ocr',
+        workerBlobURL:false,
+      });
+      if (closed.current) { await worker.terminate(); throw Error('Locked'); }
       workerRef.current = worker;
       onLog?.('OCR engine worker ready.');
     }
@@ -29,7 +45,7 @@ export function useCanvasOcr({ canvasRef, onLog }: UseCanvasOcrProps) {
   const recognizeCanvasText = useCallback(
     async (roi?: { x: number; y: number; width: number; height: number }): Promise<string> => {
       const canvas = canvasRef.current;
-      if (!canvas || canvas.width === 0 || canvas.height === 0) return '';
+      if (!canvas || canvas.width === 0 || canvas.height === 0) throw Error('OCR screen unavailable');
 
       setIsOcrProcessing(true);
       try {
@@ -52,11 +68,10 @@ export function useCanvasOcr({ canvasRef, onLog }: UseCanvasOcrProps) {
         const ret = await worker.recognize(dataUrl);
         const text = ret.data.text.trim();
         setExtractedText(text);
-        onLog?.(`[OCR Result]: "${text.replace(/\n/g, ' ')}"`);
         return text;
       } catch (err: any) {
         console.error('OCR Recognition error:', err);
-        return '';
+        throw Error('OCR failed');
       } finally {
         setIsOcrProcessing(false);
       }
@@ -70,7 +85,7 @@ export function useCanvasOcr({ canvasRef, onLog }: UseCanvasOcrProps) {
       const startTime = Date.now();
       const cleanTarget = targetText.trim().toLowerCase();
 
-      while (Date.now() - startTime < timeoutMs) {
+      while (!closed.current && Date.now() - startTime < timeoutMs) {
         const text = await recognizeCanvasText();
         if (text.toLowerCase().includes(cleanTarget)) {
           return true;

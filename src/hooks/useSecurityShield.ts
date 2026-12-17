@@ -62,32 +62,12 @@ export function useSecurityShield() {
       }
     };
 
-    // 4. Anti-Debugger Tripwire (runs only in production)
-    let tripwireTimer: NodeJS.Timeout | null = null;
-    if (process.env.NODE_ENV === 'production') {
-      tripwireTimer = setInterval(() => {
-        const start = performance.now();
-        // Inline debugger statement: If devtools is attached, execution freezes here
-        Function('debugger')();
-        const elapsed = performance.now() - start;
-
-        // If execution paused longer than 150ms, DevTools is actively open
-        if (elapsed > 150) {
-          try {
-            document.body.innerHTML =
-              '<div style="background:#030712;color:#ef4444;display:flex;align-items:center;justify-content:center;height:100vh;font-family:monospace;font-size:14px;letter-spacing:1px;font-weight:bold;">[AETHER SECURITY SHIELD]: Inspection and debugging are disabled.</div>';
-          } catch (_) {}
-        }
-      }, 2000);
-    }
-
     window.addEventListener('contextmenu', handleContextMenu, { capture: true });
     window.addEventListener('keydown', handleKeyDown, { capture: true });
 
     return () => {
       window.removeEventListener('contextmenu', handleContextMenu, { capture: true });
       window.removeEventListener('keydown', handleKeyDown, { capture: true });
-      if (tripwireTimer) clearInterval(tripwireTimer);
     };
   }, []);
 }

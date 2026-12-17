@@ -29,6 +29,8 @@ export type MacroActionType =
   | 'key'
   | 'text'
   | 'delay'
+  | 'launch_app'
+  | 'wait_for_package'
   | 'wait_for_text'
   | 'condition'
   | 'visual_diff';
@@ -63,6 +65,14 @@ export interface MacroStep {
   targetText?: string;
   timeoutMs?: number;
   packageName?: string;
+  activity?: string;
+  fromLauncher?: boolean;
+  deviceId?: string;
+  source?: { width: number; height: number };
+  normX?: number;
+  normY?: number;
+  normX2?: number;
+  normY2?: number;
   // If/Else Conditional Branching (Feature #2)
   condition?: MacroCondition;
   // Visual Diff Regression (Feature #10)

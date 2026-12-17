@@ -13,6 +13,8 @@ import {
   Layers,
 } from 'lucide-react';
 import { StreamMeta } from '../lib/types';
+import { uploadHeader } from '../lib/secureSession';
+import { pixel } from '../lib/input';
 import { GamepadOverlay } from './GamepadOverlay';
 
 interface ScreenViewerProps {
@@ -159,8 +161,8 @@ export const ScreenViewer: React.FC<ScreenViewerProps> = ({
     const targetHeight = currentMeta?.physicalHeight || currentMeta?.height || 2373;
 
     return {
-      x: Math.round(relX * targetWidth),
-      y: Math.round(relY * targetHeight),
+      x: pixel(relX, targetWidth),
+      y: pixel(relY, targetHeight),
       relX,
       relY,
     };
@@ -296,7 +298,7 @@ export const ScreenViewer: React.FC<ScreenViewerProps> = ({
     } catch (err) {}
 
     const start = dragStartRef.current;
-    const end = lastCoordsRef.current || mapCoordinates(e.clientX, e.clientY);
+    const end = mapCoordinates(e.clientX, e.clientY);
 
     const dx = end.x - start.x;
     const dy = end.y - start.y;
@@ -307,9 +309,9 @@ export const ScreenViewer: React.FC<ScreenViewerProps> = ({
       addRipple(start.relX, start.relY);
       onTap(start.x, start.y, start.relX, start.relY);
     } else {
-      // Clean 150ms swipe gesture recognized by Android WindowManager as a fast scroll fling
+      // Match the gesture duration.
       addRipple(start.relX, start.relY, true, end.relX, end.relY);
-      onSwipe(start.x, start.y, end.x, end.y, 150, start.relX, start.relY, end.relX, end.relY);
+      onSwipe(start.x, start.y, end.x, end.y, Math.min(5000, Math.max(50, Date.now() - start.time)), start.relX, start.relY, end.relX, end.relY);
     }
 
     dragStartRef.current = null;
@@ -378,6 +380,7 @@ export const ScreenViewer: React.FC<ScreenViewerProps> = ({
 
       const resp = await fetch('/api/upload', {
         method: 'POST',
+        headers: uploadHeader(),
         body: formData,
       });
 
@@ -385,7 +388,7 @@ export const ScreenViewer: React.FC<ScreenViewerProps> = ({
       if (res.success) {
         setUploadStatus(
           isApk
-            ? `✔ Installed & Launched on ${targetDevId === 'all' ? 'ALL devices' : activeDeviceId}!`
+            ? `✔ Installed & Launched on ${targetDevId === 'all' ? 'streaming phones' : activeDeviceId}!`
             : `✔ Pushed ${file.name} to Download/`
         );
         onNotifyLog?.(res.message);
@@ -394,7 +397,7 @@ export const ScreenViewer: React.FC<ScreenViewerProps> = ({
         onNotifyLog?.(`[Error] ${res.message}`);
       }
     } catch (err: any) {
-      setUploadStatus(`✖ Error: ${err.message}`);
+      setUploadStatus(`Transfer unavailable. Try again.`);
       onNotifyLog?.(`[Upload Error]: ${err.message}`);
     } finally {
       setIsUploading(false);
@@ -485,7 +488,7 @@ export const ScreenViewer: React.FC<ScreenViewerProps> = ({
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
-            onPointerCancel={handlePointerUp}
+            onPointerCancel={() => { dragStartRef.current = null; lastCoordsRef.current = null; }}
             onContextMenu={(e) => e.preventDefault()}
             className={`w-full h-full cursor-pointer touch-none transition-opacity duration-200 ${
               isStreaming ? 'opacity-100' : 'opacity-0 absolute pointer-events-none'
@@ -617,7 +620,7 @@ export const ScreenViewer: React.FC<ScreenViewerProps> = ({
                     }`}
                   >
                     <Layers className="w-3 h-3" />
-                    <span>Broadcast to ALL Phones</span>
+                    <span>All streaming phones</span>
                   </button>
                 </div>
               )}

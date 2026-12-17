@@ -1,0 +1,159 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual, X509Certificate } from 'node:crypto';
+import { hashRaw } from '@node-rs/argon2';
+import type { IncomingMessage } from 'node:http';
+
+export const profile = process.env.AETHER_PROFILE || path.join(os.homedir(), '.aether-mirror');
+export const IDLE = 15 * 60_000;
+const ABSOLUTE = 8 * 60 * 60_000;
+const token = () => randomBytes(32).toString('base64url');
+const derive = (root: Buffer, purpose: string) =>
+  Buffer.from(hkdfSync('sha256', root, Buffer.alloc(0), 'aether/v1/' + purpose, 32));
+
+function equal(a: string, b: string) {
+  const left = Buffer.from(a), right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+export function tlsOptions(dir = profile) {
+  const certPath = process.env.AETHER_CERT || path.join(dir,'localhost.pem');
+  const keyPath = process.env.AETHER_KEY || path.join(dir,'localhost-key.pem');
+  if (!fs.existsSync(certPath) || !fs.existsSync(keyPath))
+    throw Error('Trusted HTTPS certificate required. Run npm run setup:tls after configuring mkcert, or supply AETHER_CERT and AETHER_KEY.');
+  const cert = fs.readFileSync(certPath);
+  if (process.platform !== 'win32' && (fs.statSync(keyPath).mode & 0o077))
+    throw Error('Make the TLS key private (chmod 600).');
+  const leaf = new X509Certificate(cert);
+  if (!leaf.checkIP('127.0.0.1') || Date.parse(leaf.validTo) < Date.now() || Date.parse(leaf.validFrom) > Date.now())
+    throw Error('Supply a current certificate valid for 127.0.0.1');
+  return {
+    cert, key: fs.readFileSync(keyPath), minVersion: 'TLSv1.3' as const,
+    maxVersion: 'TLSv1.3' as const, ecdhCurve: 'X25519',
+    ciphers: 'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256',
+  };
+}
+
+export function localRequest(req: IncomingMessage, host: string, requireOrigin: boolean) {
+  const origin = req.headers.origin;
+  return req.socket.remoteAddress === '127.0.0.1' && req.headers.host === host &&
+    ((!requireOrigin && origin === undefined) || origin === 'https://' + host);
+}
+
+export class DashboardSession {
+  private readonly commandKey = derive(randomBytes(32), 'commands');
+  private readonly bearer = token();
+  private ticket = token();
+  private sequence = 0;
+  private readonly created = Date.now();
+  private lastActivity = this.created;
+  private revoked = false;
+  readonly devices = new Set<string>();
+
+  constructor(private readonly vault: Buffer) {}
+
+  credentials() {
+    return { ticket: this.ticket, bearer: this.bearer, command: this.commandKey.toString('base64'),
+      vault: this.vault.toString('base64') };
+  }
+
+  valid(now = Date.now()) {
+    return !this.revoked && now - this.created < ABSOLUTE &&
+      now - this.lastActivity < (this.ticket ? 30_000 : IDLE);
+  }
+
+  pair(ticket: string) {
+    if (!this.valid() || !this.ticket || !equal(this.ticket, ticket)) return false;
+    this.ticket = '';
+    return true;
+  }
+
+  authorized(header?: string) {
+    return this.valid() && !this.ticket && !!header && equal(header, 'Bearer ' + this.bearer);
+  }
+
+  // Only signed user activity extends the idle timer. Polling and video cannot.
+  command(raw: string) {
+    if (!this.valid() || this.ticket) throw Error('Locked');
+    const { n, body, mac } = JSON.parse(raw);
+    if (n !== this.sequence + 1 || typeof body !== 'string' || typeof mac !== 'string')
+      throw Error('Invalid sequence');
+    const expected = createHmac('sha256', this.commandKey).update(n + '.' + body).digest('base64');
+    if (!equal(expected, mac)) throw Error('Invalid signature');
+    this.sequence = n;
+    const msg = JSON.parse(body);
+    if (!msg || typeof msg.type !== 'string') throw Error('Invalid command');
+    if (msg.type === 'activity') this.lastActivity = Date.now();
+    return msg;
+  }
+
+  revoke() {
+    this.revoked = true;
+    this.commandKey.fill(0);
+    this.vault.fill(0);
+    this.devices.clear();
+  }
+}
+
+export class Access {
+  current?: DashboardSession;
+  private busy = false;
+  private failures = 0;
+  private retryAt = 0;
+  private readonly account: string;
+  private readonly setup: string;
+
+  constructor(private readonly dir = profile) {
+    fs.mkdirSync(dir,{ recursive:true, mode:0o700 });
+    if (process.platform !== 'win32' && (fs.statSync(dir).mode & 0o077))
+      throw Error('Make the Aether profile private (chmod 700).');
+    this.account = path.join(dir, 'account.json');
+    this.setup = path.join(dir, 'pairing.txt');
+    // Remove the legacy pairing artifact after migration. New accounts use a
+    // username/password bootstrap and never display a filesystem setup code.
+    if (this.firstRun && fs.existsSync(this.setup)) fs.unlinkSync(this.setup);
+  }
+
+  get firstRun() { return !fs.existsSync(this.account); }
+
+  audit(event: 'unlocked'|'denied'|'locked'|'paired'|'rejected'|'capture-on'|'capture-off'|'stream-start'|'stream-stop') {
+    try {
+      const file = path.join(this.dir, 'events.log');
+      if (fs.existsSync(file) && fs.statSync(file).size > 512_000) fs.renameSync(file, file + '.1');
+      fs.appendFileSync(file, new Date().toISOString() + ' ' + event + '\n', {mode:0o600});
+    } catch { console.warn('Security event storage unavailable'); }
+  }
+
+  async unlock(username: string, password: string) {
+    if (this.busy || Date.now() < this.retryAt || this.current?.valid()) return;
+    this.busy = true;
+    try {
+      if (typeof username !== 'string' || !/^[a-zA-Z0-9._-]{3,64}$/.test(username) ||
+          typeof password !== 'string' || password.length < 12 || password.length > 256) return;
+      const create = this.firstRun;
+      const record = create ? null : JSON.parse(fs.readFileSync(this.account,'utf8'));
+      const salt = create ? randomBytes(16) : Buffer.from(record.salt,'base64');
+      const passwordHash = createHash('sha512').update(salt).update(username).update('\0').update(password).digest('base64');
+      const root = await hashRaw(password,{algorithm:2,memoryCost:65536,timeCost:3,parallelism:1,outputLen:32,salt});
+      try {
+        const verifier = derive(root,'verifier').toString('base64');
+        if (create) {
+          fs.writeFileSync(this.account,JSON.stringify({username,salt:salt.toString('base64'),passwordHash,verifier}),{flag:'wx',mode:0o600});
+        } else if (typeof record.username !== 'string' || typeof record.passwordHash !== 'string' ||
+                   !equal(record.username,username) || !equal(record.passwordHash,passwordHash) || !equal(record.verifier,verifier)) return;
+        this.current?.revoke();
+        this.current = new DashboardSession(derive(root,'vault'));
+        this.failures = 0;
+        this.audit('unlocked');
+        return this.current.credentials();
+      } finally { root.fill(0); }
+    } finally {
+      this.busy = false;
+      if (!this.current?.valid()) {
+        this.retryAt = Date.now() + Math.min(60_000, 500 * 2 ** Math.min(this.failures++,7));
+        this.audit('denied');
+      }
+    }
+  }
+}

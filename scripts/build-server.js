@@ -28,7 +28,7 @@ async function build() {
     minify: true,
     sourcemap: false,
     legalComments: 'none',
-    external: ['next', 'ws', 'bytenode'],
+    external: ['next', 'ws', 'bytenode', '@node-rs/argon2'],
   });
 
   console.log('✔ [1/3] Backend JavaScript bundled & minified.');
@@ -40,7 +40,7 @@ async function build() {
   // 3. Create zero-source loader
   fs.writeFileSync(
     loaderPath,
-    "'use strict';\nrequire('bytenode');\nrequire('./server.jsc');\n",
+    "'use strict';\nprocess.env.NODE_ENV = 'production';\nrequire('./release.cjs').verifyBuild(require('path').resolve(__dirname, '..'));\nrequire('bytenode');\nrequire('./server.jsc');\n",
     'utf-8'
   );
 
@@ -50,7 +50,9 @@ async function build() {
   }
 
   console.log('✔ [3/3] Plaintext JS purged. Only bytecode remains.');
-  console.log('🔒 Backend protected with Layer 1 (Bytecode Compilation).');
+  fs.copyFileSync(path.join(__dirname,'release.cjs'),path.join(distDir,'release.cjs'));
+  require('./release.cjs').signBuild(rootDir);
+  console.log('Signed and verified production assets.');
 }
 
 build().catch((err) => {

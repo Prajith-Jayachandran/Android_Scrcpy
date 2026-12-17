@@ -257,7 +257,7 @@ export const DeviceTabBar: React.FC<DeviceTabBarProps> = ({
                       ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-[0_0_15px_rgba(16,185,129,0.25)]'
                       : 'bg-white/5 text-slate-300 hover:text-white border border-white/5 hover:bg-white/10'
                   }`}
-                  title="Toggle audio output: PC speakers via Web Audio API or Physical Phone Speaker"
+                  title="Restart the stream to start or stop audio capture"
                 >
                   <div className="flex items-center gap-2.5">
                     {isAudioToPc ? (
@@ -266,9 +266,9 @@ export const DeviceTabBar: React.FC<DeviceTabBarProps> = ({
                       <VolumeX className="w-4 h-4 text-slate-400" />
                     )}
                     <div className="flex flex-col text-left">
-                      <span className="font-semibold text-white">Audio Destination</span>
+                      <span className="font-semibold text-white">Share audio with PC</span>
                       <span className="text-[10px] text-slate-400">
-                        {isAudioToPc ? 'Routed to PC Web Audio' : 'Playing on Phone Speaker'}
+                        {isAudioToPc ? 'Audio capture on' : 'Off · Phone only'}
                       </span>
                     </div>
                   </div>
@@ -428,7 +428,7 @@ export const DeviceTabBar: React.FC<DeviceTabBarProps> = ({
                     ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-[0_0_15px_rgba(245,158,11,0.25)]'
                     : 'bg-white/5 text-slate-300 hover:text-white border border-white/5 hover:bg-white/10'
                 }`}
-                title="Synchronized Multi-Boxing: Replicates touch, swipe, and key gestures proportionally across all devices simultaneously"
+                title="Synchronized Multi-Boxing: Replicates touch, swipe, and key gestures proportionally across streaming devices simultaneously"
               >
                 <div className="flex items-center gap-2.5">
                   <Layers
@@ -451,7 +451,7 @@ export const DeviceTabBar: React.FC<DeviceTabBarProps> = ({
                 </span>
               </button>
 
-              {/* Feature 5: Quick-Draw Privacy Mode */}
+              {/* Feature 5: Dim phone Mode */}
               <button
                 type="button"
                 onClick={(e) => {
@@ -463,7 +463,7 @@ export const DeviceTabBar: React.FC<DeviceTabBarProps> = ({
                     ? 'bg-purple-500/25 text-purple-200 border border-purple-400/50 shadow-[0_0_15px_rgba(168,85,247,0.3)]'
                     : 'bg-white/5 text-slate-300 hover:text-white border border-white/5 hover:bg-white/10'
                 }`}
-                title="Turn off physical phone display while PC 60 FPS mirror and controls remain 100% active"
+                title="Dim the phone display while mirroring"
               >
                 <div className="flex items-center gap-2.5">
                   {privacyMode ? (
@@ -474,7 +474,7 @@ export const DeviceTabBar: React.FC<DeviceTabBarProps> = ({
                   <div className="flex flex-col text-left">
                     <span className="font-semibold text-white">Quick-Draw Privacy</span>
                     <span className="text-[10px] text-slate-400">
-                      {privacyMode ? 'Phone display blacked out' : 'Physical screen active'}
+                      {privacyMode ? 'Minimum brightness' : 'Physical screen active'}
                     </span>
                   </div>
                 </div>

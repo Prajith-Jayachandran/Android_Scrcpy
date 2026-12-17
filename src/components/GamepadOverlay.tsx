@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { Gamepad2, Crosshair, Move, Settings2, X, Lock, Unlock, Play } from 'lucide-react';
+import { readPrivate, writePrivate } from '../lib/secureSession';
 import { GamepadButtonConfig, StreamMeta } from '@/lib/types';
 
 interface GamepadOverlayProps {
@@ -52,10 +53,10 @@ export const GamepadOverlay: React.FC<GamepadOverlayProps> = ({
   const screenW = meta?.physicalWidth || meta?.width || 1080;
   const screenH = meta?.physicalHeight || meta?.height || 2373;
 
-  // Load custom layout from localStorage
+  // Load custom layout from the vault
   useEffect(() => {
     try {
-      const saved = localStorage.getItem('aether_gamepad_layout');
+      const saved = readPrivate('aether_gamepad_layout');
       if (saved) {
         setButtons(JSON.parse(saved));
       }
@@ -65,7 +66,7 @@ export const GamepadOverlay: React.FC<GamepadOverlayProps> = ({
   const saveLayout = (newButtons: GamepadButtonConfig[]) => {
     setButtons(newButtons);
     try {
-      localStorage.setItem('aether_gamepad_layout', JSON.stringify(newButtons));
+      writePrivate('aether_gamepad_layout', JSON.stringify(newButtons));
     } catch (e) {}
   };
 

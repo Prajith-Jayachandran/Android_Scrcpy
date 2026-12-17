@@ -5,7 +5,6 @@ import { DeviceManager } from '@/components/DeviceManager';
 import { ControlsSidebar } from '@/components/ControlsSidebar';
 import { ScreenViewer } from '@/components/ScreenViewer';
 import { DiagnosticsPanel } from '@/components/DiagnosticsPanel';
-import { LogsConsole } from '@/components/LogsConsole';
 import { CursorTrail } from '@/components/CursorTrail';
 import { DeviceTabBar } from '@/components/DeviceTabBar';
 import { NewUsbDeviceModal } from '@/components/NewUsbDeviceModal';
@@ -18,11 +17,19 @@ import { useDeviceAudio } from '@/hooks/useDeviceAudio';
 import { useAdaptiveBitrate } from '@/hooks/useAdaptiveBitrate';
 import { useSecurityShield } from '@/hooks/useSecurityShield';
 import { screenRecorder } from '@/lib/screenRecorder';
-import { DeviceInfo, StreamMeta, LogMessage, HardwareMockState, MacroCondition } from '@/lib/types';
-import { Cast } from 'lucide-react';
+import { DeviceInfo, StreamMeta, HardwareMockState, MacroCondition } from '@/lib/types';
+import { Context } from '@/lib/input';
+import { SecureGate } from '@/components/SecureGate';
+import { connect, Connection } from '@/lib/secureSession';
+import { Cast, ShieldCheck } from 'lucide-react';
 
 export default function Home() {
-  // Layer 3: DevTools, Inspection & Anti-Debugging Lockdown
+  return <SecureGate>{(session,lock) => <Dashboard session={session} lock={lock}/>}</SecureGate>;
+}
+
+function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
+  const clipTimer = useRef<ReturnType<typeof setTimeout>>();
+  const [storageError,setStorageError] = useState(false);
   useSecurityShield();
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -37,7 +44,6 @@ export default function Home() {
   const [streamingDeviceIds, setStreamingDeviceIds] = useState<Set<string>>(new Set());
   const [deviceMetas, setDeviceMetas] = useState<Record<string, StreamMeta>>({});
   const [isScanning, setIsScanning] = useState<boolean>(false);
-  const [logs, setLogs] = useState<LogMessage[]>([]);
 
   // Feature #6: Hardware State Mocking
   const [hardwareMockState, setHardwareMockState] = useState<HardwareMockState>({
@@ -69,7 +75,8 @@ export default function Home() {
   const [syncAll, setSyncAll] = useState<boolean>(false);
 
   // Feature #10: Quick-Draw Privacy Mode State
-  const [privacyMode, setPrivacyMode] = useState<boolean>(false);
+  const [dimmed, setDimmed] = useState<Record<string,boolean>>({});
+  const privacyMode = !!dimmed[selectedDeviceId];
 
   // Feature #3: Context-Aware Game Detection State
   const [isGameActive, setIsGameActive] = useState<boolean>(false);
@@ -94,14 +101,7 @@ export default function Home() {
   }, [devices]);
 
   const addLog = useCallback((message: string) => {
-    setLogs((prev) => [
-      ...prev.slice(-150),
-      {
-        id: Math.random().toString(36).substring(2, 9),
-        message,
-        timestamp: Date.now(),
-      },
-    ]);
+    // Do not emit command payloads, package names or clipboard contents.
   }, []);
 
   // Multi-Device WebCodecs Decoder Pool (Decodes each device in parallel)
@@ -139,101 +139,29 @@ export default function Home() {
   const activeMeta = deviceMetas[selectedDeviceId] || null;
   const currentFps = fpsMap[selectedDeviceId] || 0;
 
-  // Raw command dispatches targeted to specific or all devices
-  const rawSendKey = useCallback(
-    (targetDeviceId: string, code: number) => {
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !targetDeviceId) return;
-      wsRef.current.send(
-        JSON.stringify({
-          type: 'key',
-          deviceId: targetDeviceId,
-          code,
-          syncAll,
-        })
-      );
-    },
-    [syncAll]
-  );
-
-  const rawSendText = useCallback(
-    (targetDeviceId: string, text: string) => {
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !targetDeviceId) return;
-      wsRef.current.send(
-        JSON.stringify({
-          type: 'text',
-          deviceId: targetDeviceId,
-          text,
-          syncAll,
-        })
-      );
-    },
-    [syncAll]
-  );
-
-  const rawTap = useCallback(
-    (targetDeviceId: string, x: number, y: number, relX?: number, relY?: number) => {
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !targetDeviceId) return;
-      const meta = deviceMetas[targetDeviceId];
-      const targetW = meta?.physicalWidth || meta?.width;
-      const targetH = meta?.physicalHeight || meta?.height;
-      const normX = typeof relX === 'number' ? relX : (targetW ? x / targetW : undefined);
-      const normY = typeof relY === 'number' ? relY : (targetH ? y / targetH : undefined);
-      wsRef.current.send(
-        JSON.stringify({
-          type: 'tap',
-          deviceId: targetDeviceId,
-          x,
-          y,
-          normX,
-          normY,
-          syncAll,
-        })
-      );
-    },
-    [deviceMetas, syncAll]
-  );
-
-  const rawSwipe = useCallback(
-    (
-      targetDeviceId: string,
-      x1: number,
-      y1: number,
-      x2: number,
-      y2: number,
-      duration: number = 150,
-      normX1?: number,
-      normY1?: number,
-      normX2?: number,
-      normY2?: number
-    ) => {
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !targetDeviceId) return;
-      const meta = deviceMetas[targetDeviceId];
-      const targetW = meta?.physicalWidth || meta?.width;
-      const targetH = meta?.physicalHeight || meta?.height;
-      const nX1 = typeof normX1 === 'number' ? normX1 : (targetW ? x1 / targetW : undefined);
-      const nY1 = typeof normY1 === 'number' ? normY1 : (targetH ? y1 / targetH : undefined);
-      const nX2 = typeof normX2 === 'number' ? normX2 : (targetW ? x2 / targetW : undefined);
-      const nY2 = typeof normY2 === 'number' ? normY2 : (targetH ? y2 / targetH : undefined);
-
-      wsRef.current.send(
-        JSON.stringify({
-          type: 'swipe',
-          deviceId: targetDeviceId,
-          x1,
-          y1,
-          x2,
-          y2,
-          normX1: nX1,
-          normY1: nY1,
-          normX2: nX2,
-          normY2: nY2,
-          duration,
-          syncAll,
-        })
-      );
-    },
-    [deviceMetas, syncAll]
-  );
+  const [nativeTouch, setNativeTouch] = useState<Record<string,boolean>>({});
+  const pendingInputs = useRef(new Map<number, {resolve: (ctx?: Context) => void; reject: (err: Error) => void}>());
+  const counter = useRef(0);
+  const [appCheck, setAppCheck] = useState<{id:string; message:string} | null>(null);
+  useEffect(() => { setAppCheck(null); }, [selectedDeviceId, isStreaming]);
+  const request = useCallback((deviceId:string, msg:object) => new Promise<Context | undefined>((resolve,reject) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return reject(Error('Disconnected'));
+    const requestId = ++counter.current;
+    const timer = setTimeout(() => {
+      pendingInputs.current.delete(requestId);
+      reject(Error('Input timed out. Check device before retrying.'));
+    }, 20000);
+    pendingInputs.current.set(requestId, {
+      resolve: ctx => { clearTimeout(timer); resolve(ctx); },
+      reject: err => { clearTimeout(timer); reject(err); }
+    });
+    ws.send(JSON.stringify({ ...msg, deviceId, requestId, syncAll:false }));
+  }), []);
+  const cancel = useCallback(() => {
+    if (wsRef.current?.readyState === WebSocket.OPEN)
+      wsRef.current.send(JSON.stringify({type:'cancel-input'}));
+  }, []);
 
   // Feature: Canvas OCR & Vision Triggers
   const ocr = useCanvasOcr({
@@ -241,96 +169,31 @@ export default function Home() {
     onLog: addLog,
   });
 
-  // Feature #7: Auto-Wake & Keep-Awake Guard WebSocket Dispatches
-  const handleAutoWakeDevice = useCallback(() => {
-    if (!wsRef.current || !selectedDeviceId) return;
-    wsRef.current.send(JSON.stringify({ type: 'auto-wake-device', deviceId: selectedDeviceId }));
-  }, [selectedDeviceId]);
-
-  const handleSetKeepAwake = useCallback(
-    (stayAwake: boolean) => {
-      if (!wsRef.current || !selectedDeviceId) return;
-      wsRef.current.send(JSON.stringify({ type: 'set-keep-awake', deviceId: selectedDeviceId, stayAwake }));
-    },
-    [selectedDeviceId]
-  );
-
   // Feature #10: Visual Diff Screen Comparator
   const handleCompareCanvas = useCallback(async (baselineDataUrl?: string) => {
     const canvas = selectedCanvasRef.current;
-    if (!canvas || !baselineDataUrl) return 0;
+    if (!canvas || !baselineDataUrl) throw Error('Missing screen or baseline');
     return await screenRecorder.compareCanvas(canvas, baselineDataUrl);
   }, []);
 
-  // Feature #9: Proportional Multi-Device Macro Dispatches
-  const handleDispatchTapAll = useCallback(
-    (normX: number, normY: number) => {
-      devices.forEach((d) => {
-        const meta = deviceMetas[d.id];
-        const targetW = meta?.physicalWidth || meta?.width || 1080;
-        const targetH = meta?.physicalHeight || meta?.height || 2373;
-        rawTap(d.id, Math.round(normX * targetW), Math.round(normY * targetH), normX, normY);
-      });
-    },
-    [devices, deviceMetas, rawTap]
-  );
-
-  const handleDispatchSwipeAll = useCallback(
-    (normX1: number, normY1: number, normX2: number, normY2: number, duration: number) => {
-      devices.forEach((d) => {
-        const meta = deviceMetas[d.id];
-        const targetW = meta?.physicalWidth || meta?.width || 1080;
-        const targetH = meta?.physicalHeight || meta?.height || 2373;
-        rawSwipe(
-          d.id,
-          Math.round(normX1 * targetW),
-          Math.round(normY1 * targetH),
-          Math.round(normX2 * targetW),
-          Math.round(normY2 * targetH),
-          duration,
-          normX1,
-          normY1,
-          normX2,
-          normY2
-        );
-      });
-    },
-    [devices, deviceMetas, rawSwipe]
-  );
-
-  // Feature #8: Macro Recorder Hook with Self-Healing Vision Guard, Auto-Wake, Ripples & Sync
   const macroRecorder = useMacroRecorder({
     deviceId: selectedDeviceId,
-    onDispatchTap: (x, y) => rawTap(selectedDeviceId, x, y),
-    onDispatchSwipe: (x1, y1, x2, y2, d) => rawSwipe(selectedDeviceId, x1, y1, x2, y2, d),
-    onDispatchKey: (code) => rawSendKey(selectedDeviceId, code),
-    onDispatchText: (text) => rawSendText(selectedDeviceId, text),
+    size: activeMeta ? {width:activeMeta.physicalWidth || activeMeta.width,height:activeMeta.physicalHeight || activeMeta.height} : undefined,
+    streams: devices.filter(d => d.status === 'device' && streamingDeviceIds.has(d.id)).map(d => d.id),
+    request, cancel, syncAll,
     onVerifyText: ocr.waitForTextOnCanvas,
     onCompareCanvas: handleCompareCanvas,
     onTriggerRipple: (x, y, isSwipe, x2, y2) =>
       setActiveRipple({ x, y, isSwipe, x2, y2, id: Date.now() }),
-    onWakeDevice: handleAutoWakeDevice,
-    onSetKeepAwake: handleSetKeepAwake,
-    onDispatchTapAll: handleDispatchTapAll,
-    onDispatchSwipeAll: handleDispatchSwipeAll,
     onLog: addLog,
   });
 
   // Feature #1: Point-and-Click Inspector Coordinate Receiver
   const handleInspectCoordinate = useCallback(
     (x: number, y: number, relX: number, relY: number) => {
-      macroRecorder.recordAction({
-        type: 'tap',
-        x,
-        y,
-      });
-      addLog(
-        `[Inspector HUD]: Auto-created Tap step at (${x}, ${y}) [${Math.round(relX * 100)}%, ${Math.round(
-          relY * 100
-        )}%]`
-      );
+      macroRecorder.input(selectedDeviceId, {type:'tap', x, y}, true);
     },
-    [macroRecorder, addLog]
+    [macroRecorder, selectedDeviceId]
   );
 
   // Feature #10: Capture Visual Diff Baseline
@@ -355,6 +218,7 @@ export default function Home() {
       return;
     }
     if (isRecordingClip) {
+      clearTimeout(clipTimer.current);
       const result = await screenRecorder.stopRecording();
       setIsRecordingClip(false);
       if (result) {
@@ -366,7 +230,7 @@ export default function Home() {
       if (started) {
         setIsRecordingClip(true);
         addLog('📹 Recording 5-second screen clip...');
-        setTimeout(async () => {
+        clipTimer.current = setTimeout(async () => {
           const result = await screenRecorder.stopRecording();
           setIsRecordingClip(false);
           if (result) {
@@ -418,14 +282,22 @@ export default function Home() {
     [selectedDeviceId]
   );
 
+  const sendKey = (keyCode:number) => macroRecorder.input(selectedDeviceId,{type:'key',keyCode});
+  const sendText = (text:string) => macroRecorder.input(selectedDeviceId,{type:'text',text});
+  const handleTapForDevice = (id:string,x:number,y:number,normX?:number,normY?:number) =>
+    macroRecorder.input(id,{type:'tap',x,y,normX,normY});
+  const handleSwipeForDevice = (id:string,x1:number,y1:number,x2:number,y2:number,duration:number,
+    normX?:number,normY?:number,normX2?:number,normY2?:number) =>
+    macroRecorder.input(id,{type:'swipe',x1,y1,x2,y2,duration,normX,normY,normX2,normY2});
+
   // Feature: Document Picture-in-Picture Pop-out Mode
   const pip = usePictureInPicture({
     deviceId: selectedDeviceId,
     meta: activeMeta,
     canvasRef: selectedCanvasRef as React.RefObject<HTMLCanvasElement>,
-    onTap: (targetId, x, y) => rawTap(targetId, x, y),
-    onSwipe: (targetId, x1, y1, x2, y2, d) => rawSwipe(targetId, x1, y1, x2, y2, d),
-    onSendKey: (code) => rawSendKey(selectedDeviceId, code),
+    onTap: (targetId, x, y) => handleTapForDevice(targetId, x, y),
+    onSwipe: (targetId, x1, y1, x2, y2, d) => handleSwipeForDevice(targetId, x1, y1, x2, y2, d),
+    onSendKey: (code) => sendKey(code),
   });
 
   // Feature: Web Audio API Streamer & Speaker Destination Toggle
@@ -447,61 +319,20 @@ export default function Home() {
     handlePongRef.current = abr.handlePong;
   }, [abr.handlePong]);
 
-  // Action dispatches for current active device
-  const sendKey = useCallback(
-    (code: number) => {
-      macroRecorder.recordAction({ type: 'key', keyCode: code });
-      rawSendKey(selectedDeviceId, code);
-    },
-    [macroRecorder, rawSendKey, selectedDeviceId]
-  );
-
-  const sendText = useCallback(
-    (text: string) => {
-      macroRecorder.recordAction({ type: 'text', text });
-      rawSendText(selectedDeviceId, text);
-    },
-    [macroRecorder, rawSendText, selectedDeviceId]
-  );
-
-  const handleTapForDevice = useCallback(
-    (deviceId: string, x: number, y: number, relX?: number, relY?: number) => {
-      if (deviceId === selectedDeviceId) {
-        macroRecorder.recordAction({ type: 'tap', x, y });
-      }
-      rawTap(deviceId, x, y, relX, relY);
-    },
-    [macroRecorder, rawTap, selectedDeviceId]
-  );
-
-  const handleSwipeForDevice = useCallback(
-    (
-      deviceId: string,
-      x1: number,
-      y1: number,
-      x2: number,
-      y2: number,
-      duration: number,
-      normX1?: number,
-      normY1?: number,
-      normX2?: number,
-      normY2?: number
-    ) => {
-      if (deviceId === selectedDeviceId) {
-        macroRecorder.recordAction({ type: 'swipe', x1, y1, x2, y2, duration });
-      }
-      rawSwipe(deviceId, x1, y1, x2, y2, duration, normX1, normY1, normX2, normY2);
-    },
-    [macroRecorder, rawSwipe, selectedDeviceId]
-  );
-
   // Connect to WebSocket Server
   useEffect(() => {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
-
-    addLog(`Connecting to backend server at ${wsUrl}...`);
-    const ws = new WebSocket(wsUrl);
+    const ws = connect(session);
+    let last = 0;
+    const activity = (event:Event) => {
+      if (event.isTrusted && Date.now() - last > 10000 && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({type:'activity'}));
+        last = Date.now();
+      }
+    };
+    const storageFailed = () => setStorageError(true);
+    window.addEventListener('vault-error',storageFailed);
+    window.addEventListener('pointerdown',activity,true);
+    window.addEventListener('keydown',activity,true);
     ws.binaryType = 'arraybuffer';
     wsRef.current = ws;
 
@@ -561,6 +392,18 @@ export default function Home() {
       try {
         const msg = JSON.parse(event.data);
         switch (msg.type) {
+          case 'display':
+            setDeviceMetas(prev => prev[msg.deviceId] ? {...prev,[msg.deviceId]:{...prev[msg.deviceId],
+              physicalWidth:msg.width,physicalHeight:msg.height}} : prev);
+            break;
+          case 'input-result': {
+            const item = pendingInputs.current.get(msg.requestId);
+            pendingInputs.current.delete(msg.requestId);
+            if (msg.error) {
+              item?.reject(Error(msg.error));
+            } else item?.resolve(msg.ctx);
+            break;
+          }
           case 'devices': {
             setIsScanning(false);
             const incomingDevices: DeviceInfo[] = msg.devices || [];
@@ -678,15 +521,15 @@ export default function Home() {
                 next.delete(stoppedDevId);
                 return next;
               });
+              if (stoppedDevId === selectedDeviceIdRef.current) audio.resetAudio();
+              setDimmed(prev => ({...prev,[stoppedDevId]:false}));
               resetDecoder(stoppedDevId);
             }
             break;
           }
 
           case 'privacy-mode-status': {
-            if (msg.deviceId === selectedDeviceIdRef.current) {
-              setPrivacyMode(msg.enabled);
-            }
+            if (msg.success) setDimmed(prev => ({...prev,[msg.deviceId]:msg.enabled}));
             break;
           }
 
@@ -740,16 +583,6 @@ export default function Home() {
             break;
           }
 
-          case 'clipboard-update': {
-            if (msg.text && typeof msg.text === 'string' && msg.text.trim()) {
-              if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(msg.text).catch(() => {});
-              }
-              addLog(`[Clipboard Sync]: Device clipboard synced ("${msg.text.length > 25 ? msg.text.substring(0, 25) + '...' : msg.text}")`);
-            }
-            break;
-          }
-
           case 'log': {
             addLog(msg.message);
             break;
@@ -765,14 +598,27 @@ export default function Home() {
     };
 
     ws.onclose = () => {
-      addLog('[System] Connection to server lost. Reconnecting in 3s...');
+      for (const item of pendingInputs.current.values()) item.reject(Error('Disconnected'));
+      pendingInputs.current.clear();
+      addLog('[System] Connection lost. Reload to reconnect.');
       setStreamingDeviceIds(new Set());
+      lock();
     };
 
     return () => {
+      window.removeEventListener('vault-error',storageFailed);
+      window.removeEventListener('pointerdown',activity,true);
+      window.removeEventListener('keydown',activity,true);
+      clearTimeout(clipTimer.current);
+      screenRecorder.discard();
+      ws.onmessage = null;
+      ws.onclose = null;
+      for (const item of pendingInputs.current.values()) item.reject(Error('Locked'));
+      pendingInputs.current.clear();
       ws.close();
+      wsRef.current = null;
     };
-  }, [addLog, decodeChunk, resetDecoder]);
+  }, [addLog, decodeChunk, resetDecoder, session, lock]);
 
   // Periodic device scanning when not all devices streaming
   useEffect(() => {
@@ -822,10 +668,11 @@ export default function Home() {
         JSON.stringify({
           type: 'start-stream',
           deviceId: devId,
+          nativeTouch: !!nativeTouch[devId],
         })
       );
     },
-    [selectedDeviceId]
+    [selectedDeviceId,nativeTouch]
   );
 
   // Stop stream explicitly for current device
@@ -882,17 +729,8 @@ export default function Home() {
   const handleToggleSync = useCallback(() => {
     const nextState = !syncAll;
     setSyncAll(nextState);
-    if (nextState) {
-      devices.forEach((d) => {
-        if (d.status === 'device' && !streamingDeviceIds.has(d.id)) {
-          startStream(d.id);
-        }
-      });
-      addLog('⚡ Synchronized Multi-Boxing ENABLED: Inputs replicated across all devices.');
-    } else {
-      addLog('Synchronized Multi-Boxing DISABLED.');
-    }
-  }, [syncAll, devices, streamingDeviceIds, startStream, addLog]);
+    // Only explicitly started streams participate in synchronization.
+  }, [syncAll]);
 
   // Confirm Pop-up: Connect New USB Device as Tab & Start Mirroring
   const handleConfirmNewUsbLink = useCallback(() => {
@@ -947,7 +785,6 @@ export default function Home() {
   const togglePrivacyMode = useCallback(() => {
     if (!wsRef.current || !selectedDeviceId) return;
     const nextState = !privacyMode;
-    setPrivacyMode(nextState);
     wsRef.current.send(
       JSON.stringify({
         type: 'set-privacy-mode',
@@ -957,64 +794,13 @@ export default function Home() {
     );
   }, [privacyMode, selectedDeviceId]);
 
-  // Clipboard paste handler
-  const handleClipboardPaste = useCallback(
-    (text: string) => {
-      if (!wsRef.current || !selectedDeviceId) return;
-      wsRef.current.send(
-        JSON.stringify({
-          type: 'clipboard-paste',
-          deviceId: selectedDeviceId,
-          text,
-        })
-      );
-    },
-    [selectedDeviceId]
-  );
-
-  // Bidirectional Clipboard Sync: PC copy automatically injects to Android
-  useEffect(() => {
-    const handleCopy = async () => {
-      if (!selectedDeviceId || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-      try {
-        const text = await navigator.clipboard.readText();
-        if (text && text.trim()) {
-          wsRef.current.send(
-            JSON.stringify({
-              type: 'clipboard-paste',
-              deviceId: selectedDeviceId,
-              text,
-            })
-          );
-          addLog(`[Clipboard Sync]: PC clipboard synced to device (${text.length > 25 ? text.substring(0, 25) + '...' : text})`);
-        }
-      } catch (e) {}
-    };
-
-    window.addEventListener('copy', handleCopy);
-    return () => window.removeEventListener('copy', handleCopy);
-  }, [selectedDeviceId, addLog]);
-
-  // Periodic device clipboard fetch on window focus
-  useEffect(() => {
-    const syncDeviceClipboard = () => {
-      if (selectedDeviceId && isStreaming && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(
-          JSON.stringify({
-            type: 'clipboard-fetch',
-            deviceId: selectedDeviceId,
-          })
-        );
-      }
-    };
-
-    window.addEventListener('focus', syncDeviceClipboard);
-    const interval = setInterval(syncDeviceClipboard, 8000);
-    return () => {
-      window.removeEventListener('focus', syncDeviceClipboard);
-      clearInterval(interval);
-    };
-  }, [selectedDeviceId, isStreaming]);
+  const handleClipboardPaste = (text:string) => {
+    if (macroRecorder.isRecording) {
+      addLog('Clipboard paste is disabled during recording. Use the text field to record text.');
+      return;
+    }
+    if (!macroRecorder.isPlaying) request(selectedDeviceId,{type:'text', text}).catch(() => {});
+  };
 
   // Tab number calculation for modal
   const targetTabNumber = detectedUsbDevice
@@ -1056,7 +842,7 @@ export default function Home() {
       </div>
 
       {/* Left Frosted Glass Sidebar */}
-      <aside className="w-[360px] flex-shrink-0 ultra-glass p-5 flex flex-col gap-4 overflow-y-auto z-10 border-r border-white/10">
+      <aside className="w-[360px] flex-shrink-0 ultra-glass p-5 flex flex-col gap-4 [&>*]:shrink-0 overflow-y-auto z-10 border-r border-white/10">
         {/* Brand Header */}
         <div className="flex items-center gap-3.5 pb-3 border-b border-white/10">
           <div className="relative w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 flex items-center justify-center shadow-[0_0_20px_rgba(99,102,241,0.35)]">
@@ -1073,10 +859,16 @@ export default function Home() {
               </span>
             </h1>
             <p className="text-[11px] text-slate-400 font-medium">
-              Ultra Glass • Parallel WebCodecs
+              Secure Mode · USB only
             </p>
           </div>
         </div>
+
+        <button type="button" onClick={lock} title="Stop all streams and lock the workspace"
+          className="flex items-center justify-center gap-2 rounded-xl border border-emerald-400/20 bg-emerald-400/10 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-400/20">
+          <ShieldCheck size={16}/> Lock for privacy
+        </button>
+        {storageError && <p role="alert" className="text-xs text-amber-200">Changes couldn’t be saved. Export your macro before locking.</p>}
 
         {/* Device Manager Glass Card with Dropdown and Refresh */}
         <DeviceManager
@@ -1087,15 +879,32 @@ export default function Home() {
           onRefresh={handleManualRefresh}
           isScanning={isScanning}
           isStreaming={isStreaming}
+          nativeTouch={!!nativeTouch[selectedDeviceId]}
+          onNativeTouchChange={enabled => setNativeTouch(prev => ({...prev,[selectedDeviceId]:enabled}))}
+          appCheck={appCheck?.id === selectedDeviceId ? appCheck.message : null}
+          onCheckApp={async () => {
+            const id = selectedDeviceId;
+            setAppCheck({id, message:'Checking current app…'});
+            try {
+              const ctx = await request(id, {type:'context'});
+              setAppCheck({id, message:ctx?.locked ? 'Unlock your phone first.' :
+                ctx?.packageName || 'Open an app on your phone and try again.'});
+            } catch {
+              setAppCheck({id, message:'Check the phone connection and try again.'});
+            }
+          }}
           onStartStream={() => startStream()}
           onStopStream={() => stopStream()}
         />
 
-        {/* Live Diagnostics Glass Card */}
-        <DiagnosticsPanel fps={currentFps} meta={activeMeta} isStreaming={isStreaming} />
-
-        {/* Feature #8: Macro Timeline Automator */}
         <MacroEditor
+          deviceId={selectedDeviceId}
+          onRetry={() => macroRecorder.playWorkflow(true)}
+          onAddAppStep={type => {
+            const packageName = prompt('Android package name', activePackage)?.trim();
+            if (packageName) macroRecorder.append({type, packageName});
+          }}
+          ready={isStreaming && !macroRecorder.pending}
           targetDeviceName={activeDevice ? `${activeDevice.model || activeDevice.product || activeDevice.id}` : undefined}
           isRecording={macroRecorder.isRecording}
           isPlaying={macroRecorder.isPlaying}
@@ -1149,7 +958,7 @@ export default function Home() {
           onToggleSync={handleToggleSync}
           onTogglePrivacy={togglePrivacyMode}
           onToggleViewMode={() => setViewMode((prev) => (prev === 'tabs' ? 'split' : 'tabs'))}
-          onToggleAudio={audio.toggleAudioDestination}
+          onToggleAudio={isStreaming ? audio.toggleAudioDestination : undefined}
           onOpenPip={pip.openPip}
         />
 
@@ -1191,8 +1000,8 @@ export default function Home() {
                       onSwipe={(x1, y1, x2, y2, d, nx1, ny1, nx2, ny2) =>
                         handleSwipeForDevice(device.id, x1, y1, x2, y2, d, nx1, ny1, nx2, ny2)
                       }
-                      onSendKey={(code) => rawSendKey(device.id, code)}
-                      onSendText={(text) => rawSendText(device.id, text)}
+                      onSendKey={(code) => macroRecorder.input(device.id,{type:'key',keyCode:code})}
+                      onSendText={(text) => macroRecorder.input(device.id,{type:'text',text})}
                       onCloseGamepad={handleCloseGamepad}
                       onNotifyLog={addLog}
                     />
@@ -1275,7 +1084,7 @@ export default function Home() {
       </section>
 
       {/* Right Frosted Glass Sidebar */}
-      <aside className="w-[360px] flex-shrink-0 ultra-glass p-5 flex flex-col gap-4 overflow-y-auto z-10 border-l border-white/10">
+      <aside className="w-[360px] flex-shrink-0 ultra-glass p-5 flex flex-col gap-4 [&>*]:shrink-0 overflow-y-auto z-10 border-l border-white/10">
         {/* Hardware & Navigation Controls with Clipboard & Gamepad toggles */}
         <ControlsSidebar
           isStreaming={isStreaming}
@@ -1292,8 +1101,7 @@ export default function Home() {
           onSetAirplaneMode={handleSetAirplaneMode}
         />
 
-        {/* Cyberpunk Glass Console */}
-        <LogsConsole logs={logs} onClearLogs={() => setLogs([])} />
+        <DiagnosticsPanel fps={currentFps} meta={activeMeta} isStreaming={isStreaming} />
       </aside>
     </main>
   );

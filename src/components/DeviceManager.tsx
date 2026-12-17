@@ -5,6 +5,10 @@ import { DeviceInfo } from '../lib/types';
 import { Smartphone, RefreshCw, Play, Square, CheckCircle, AlertTriangle, XCircle, Usb, Plus } from 'lucide-react';
 
 interface DeviceManagerProps {
+  nativeTouch: boolean;
+  onNativeTouchChange: (enabled: boolean) => void;
+  onCheckApp: () => void;
+  appCheck: string | null;
   devices: DeviceInfo[];
   selectedDeviceId: string;
   streamingDeviceIds?: Set<string>;
@@ -17,6 +21,7 @@ interface DeviceManagerProps {
 }
 
 export const DeviceManager: React.FC<DeviceManagerProps> = ({
+  nativeTouch, onNativeTouchChange, onCheckApp, appCheck,
   devices,
   selectedDeviceId,
   streamingDeviceIds = new Set(),
@@ -79,7 +84,7 @@ export const DeviceManager: React.FC<DeviceManagerProps> = ({
 
                 return (
                   <option key={device.id} value={device.id} className="bg-slate-900 text-slate-100 py-1">
-                    Tab #{index + 1}: {brand} {device.status === 'unauthorized' ? '⚠️ (Unauthorized)' : isMirroring ? '🟢 (Active 60 FPS)' : isSelected ? '🔵 (Selected)' : '⚪ (Ready)'}
+                    Tab #{index + 1}: {brand} {device.status === 'unauthorized' ? '⚠️ (Unauthorized)' : isMirroring ? '🟢 (Mirroring)' : isSelected ? '🔵 (Selected)' : '⚪ (Ready)'}
                   </option>
                 );
               })
@@ -119,12 +124,28 @@ export const DeviceManager: React.FC<DeviceManagerProps> = ({
         </div>
       </div>
 
+      <div className="border-t border-white/10 pt-3 text-xs text-slate-300">
+        <div className="flex items-center justify-between gap-2">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" className="accent-indigo-500" checked={nativeTouch}
+              disabled={isStreaming || !selectedDeviceId}
+              onChange={e => onNativeTouchChange(e.target.checked)} />
+            Native live touch
+          </label>
+          {isStreaming && <button type="button" onClick={onCheckApp}
+            className="rounded-lg bg-indigo-500/15 px-2 py-1 text-indigo-200 hover:bg-indigo-500/30">
+            Check app
+          </button>}
+        </div>
+        {isStreaming && appCheck && <p role="status" className="mt-2 break-all text-slate-400">{appCheck}</p>}
+      </div>
+
       {/* Streaming Action Controls */}
       <div className="grid grid-cols-2 gap-2.5 pt-1">
         <button
           onClick={onStartStream}
           disabled={isStreaming || !selectedDeviceId || selectedDevice?.status !== 'device'}
-          className="relative group/btn flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 via-indigo-500 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-semibold text-xs transition-all shadow-[0_4px_20px_rgba(99,102,241,0.35)] disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none overflow-hidden"
+          className="relative group/btn flex items-center justify-center gap-1.5 px-2 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 via-indigo-500 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-semibold text-xs transition-all shadow-[0_4px_20px_rgba(99,102,241,0.35)] disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none overflow-hidden"
         >
           {/* Glass sheen on button hover */}
           <div className="absolute inset-0 w-1/2 h-full bg-white/20 skew-x-12 -translate-x-full group-hover/btn:translate-x-[300%] transition-transform duration-1000 ease-in-out pointer-events-none" />
@@ -135,7 +156,7 @@ export const DeviceManager: React.FC<DeviceManagerProps> = ({
         <button
           onClick={onStopStream}
           disabled={!isStreaming}
-          className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900/80 hover:bg-rose-950/40 border border-slate-700/80 hover:border-rose-500/40 text-slate-300 hover:text-rose-300 font-semibold text-xs transition-all disabled:opacity-40 disabled:cursor-not-allowed shadow-sm"
+          className="flex items-center justify-center gap-1.5 px-2 py-2.5 rounded-xl bg-slate-900/80 hover:bg-rose-950/40 border border-slate-700/80 hover:border-rose-500/40 text-slate-300 hover:text-rose-300 font-semibold text-xs transition-all disabled:opacity-40 disabled:cursor-not-allowed shadow-sm"
         >
           <Square className="w-3.5 h-3.5 fill-current" />
           <span>Stop Stream</span>

@@ -137,9 +137,9 @@ export function useDeviceAudio({ deviceId, wsRef, onLog }: UseDeviceAudioProps) 
       nextPlayTimeRef.current = 0;
       onLog?.(`[Audio]: Routing device audio to PC (Web Audio API active).`);
     } else {
-      if (audioContextRef.current && audioContextRef.current.state === 'running') {
-        audioContextRef.current.suspend();
-      }
+      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      audioContextRef.current?.close().catch(() => {});
+      audioContextRef.current = null;
       setAudioLevel(0);
       nextPlayTimeRef.current = 0;
       onLog?.(`[Audio]: Detached PC audio. Audio is playing through phone speaker.`);
@@ -156,7 +156,17 @@ export function useDeviceAudio({ deviceId, wsRef, onLog }: UseDeviceAudioProps) 
     }
   }, [isAudioToPc, initAudio, onLog, wsRef, deviceId]);
 
-  // Sync on device change when audio to PC is active
+  const resetAudio = useCallback(() => {
+    isAudioToPcRef.current = false;
+    setIsAudioToPc(false);
+    setAudioLevel(0);
+    nextPlayTimeRef.current = 0;
+    if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+    audioContextRef.current?.close().catch(() => {});
+    audioContextRef.current = null;
+  }, []);
+
+  // Reset on device change when audio to PC is active
   const prevDeviceIdRef = useRef<string>(deviceId);
   useEffect(() => {
     if (prevDeviceIdRef.current !== deviceId) {
@@ -170,20 +180,11 @@ export function useDeviceAudio({ deviceId, wsRef, onLog }: UseDeviceAudioProps) 
             })
           );
         }
-        if (deviceId) {
-          wsRef.current.send(
-            JSON.stringify({
-              type: 'set-audio-stream',
-              deviceId,
-              enabled: true,
-            })
-          );
-        }
       }
-      nextPlayTimeRef.current = 0;
+      resetAudio();
       prevDeviceIdRef.current = deviceId;
     }
-  }, [deviceId, wsRef]);
+  }, [deviceId, wsRef, resetAudio]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -204,6 +205,6 @@ export function useDeviceAudio({ deviceId, wsRef, onLog }: UseDeviceAudioProps) 
     audioLevel,
     setVolume: handleSetVolume,
     toggleAudioDestination,
-    feedAudioChunk,
+    feedAudioChunk, resetAudio,
   };
 }

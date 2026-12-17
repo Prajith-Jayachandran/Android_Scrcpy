@@ -16,6 +16,17 @@ class ScreenRecorderEngine {
   /**
    * Start recording a WebCodecs canvas stream
    */
+  public discard() {
+    const recorder = this.mediaRecorder;
+    this.mediaRecorder = null;
+    this.recordedChunks = [];
+    if (!recorder) return;
+    recorder.ondataavailable = null;
+    recorder.onstop = null;
+    if (recorder.state !== 'inactive') recorder.stop();
+    recorder.stream.getTracks().forEach(track => track.stop());
+  }
+
   public startRecording(canvas: HTMLCanvasElement, fps: number = 30): boolean {
     if (!canvas || typeof canvas.captureStream !== 'function') {
       console.warn('[ScreenRecorder]: canvas.captureStream not supported in this browser.');
@@ -69,6 +80,7 @@ class ScreenRecorderEngine {
         const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
         const filename = `aether_clip_${Date.now()}.${ext}`;
 
+        this.mediaRecorder?.stream.getTracks().forEach(track => track.stop());
         this.recordedChunks = [];
         this.mediaRecorder = null;
 
@@ -119,7 +131,7 @@ class ScreenRecorderEngine {
           c1.width = sampleW;
           c1.height = sampleH;
           const ctx1 = c1.getContext('2d');
-          if (!ctx1) return resolve(0);
+          if (!ctx1) return resolve(100);
           ctx1.drawImage(canvas, 0, 0, sampleW, sampleH);
           const data1 = ctx1.getImageData(0, 0, sampleW, sampleH).data;
 
@@ -128,7 +140,7 @@ class ScreenRecorderEngine {
           c2.width = sampleW;
           c2.height = sampleH;
           const ctx2 = c2.getContext('2d');
-          if (!ctx2) return resolve(0);
+          if (!ctx2) return resolve(100);
           ctx2.drawImage(img, 0, 0, sampleW, sampleH);
           const data2 = ctx2.getImageData(0, 0, sampleW, sampleH).data;
 
@@ -148,7 +160,7 @@ class ScreenRecorderEngine {
           const diffPercentage = (diffPixels / totalPixels) * 100;
           resolve(Math.round(diffPercentage * 10) / 10);
         } catch (e) {
-          resolve(0);
+          resolve(100);
         }
       };
       img.onerror = () => resolve(100);

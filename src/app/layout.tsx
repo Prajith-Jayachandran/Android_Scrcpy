@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
+  icons: { icon: "/icon.svg" },
   title: "Android Screen Mirror - WebCodecs 60 FPS",
   description: "Ultra-low-latency, pure-web Android screen mirroring and control dashboard",
 };

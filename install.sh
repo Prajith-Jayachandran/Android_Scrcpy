@@ -208,10 +208,8 @@ echo "      NPM version:     $(npm -v 2>/dev/null || echo 'Not detected')"
 echo ""
 echo "[4/6] Installing dependencies and building production bundle..."
 cd "${SOURCE_DIR}"
-if [ ! -d "node_modules" ]; then
-    echo "      Running npm install..."
-    npm install
-fi
+echo "      Installing locked dependencies..."
+npm ci --no-audit --no-fund
 
 echo "      Compiling Next.js application..."
 npm run build
@@ -253,6 +251,8 @@ if [ "${SOURCE_DIR}" != "${INSTALL_DIR}" ]; then
     }
 
     sync_item "${SOURCE_DIR}/.next" "${INSTALL_DIR}/"
+    mkdir -p "${INSTALL_DIR}/scripts"
+    sync_item "${SOURCE_DIR}/scripts/setup-tls.cjs" "${INSTALL_DIR}/scripts/"
     sync_item "${SOURCE_DIR}/dist" "${INSTALL_DIR}/"
     sync_item "${SOURCE_DIR}/node_modules" "${INSTALL_DIR}/"
     sync_item "${SOURCE_DIR}/bin" "${INSTALL_DIR}/"
@@ -261,6 +261,8 @@ if [ "${SOURCE_DIR}" != "${INSTALL_DIR}" ]; then
     sync_item "${SOURCE_DIR}/package-lock.json" "${INSTALL_DIR}/"
     sync_item "${SOURCE_DIR}/next.config.mjs" "${INSTALL_DIR}/"
     sync_item "${SOURCE_DIR}/README.md" "${INSTALL_DIR}/"
+    sync_item "${SOURCE_DIR}/SECURITY.md" "${INSTALL_DIR}/"
+    sync_item "${SOURCE_DIR}/AUTOMATION_PLAN.md" "${INSTALL_DIR}/"
     sync_item "${SOURCE_DIR}/LICENSE" "${INSTALL_DIR}/"
 
     # Purge any legacy plaintext source trees in deployment
@@ -278,10 +280,15 @@ cat << 'EOF' > "${INSTALL_DIR}/start.sh"
 #!/usr/bin/env bash
 export PATH="$HOME/.local/bin:$HOME/.local/lib/nodejs/node-v22.11.0-linux-x64/bin:$PWD/bin:$PATH"
 PORT="${PORT:-3000}"
+PROFILE="${AETHER_PROFILE:-$HOME/.aether-mirror}"
+if [ ! -f "${PROFILE}/localhost.pem" ] || [ ! -f "${PROFILE}/localhost-key.pem" ]; then
+    echo "Secure Mode is preparing its local certificate..."
+    npm run setup:tls || exit 1
+fi
 echo ""
 echo "========================================================"
 echo "  🚀 Starting Aether Mirror"
-echo "  Open your browser at: http://localhost:${PORT}"
+echo "  Open your browser at: https://127.0.0.1:${PORT}"
 echo "========================================================"
 echo ""
 npm start
@@ -305,8 +312,14 @@ fi
 
 cd "\$INSTALL_DIR"
 
+PROFILE="\${AETHER_PROFILE:-\$HOME/.aether-mirror}"
+if [ ! -f "\${PROFILE}/localhost.pem" ] || [ ! -f "\${PROFILE}/localhost-key.pem" ]; then
+    echo "Secure Mode is preparing its local certificate..."
+    npm run setup:tls || exit 1
+fi
+
 open_browser() {
-    local url="http://localhost:\${PORT}"
+    local url="https://127.0.0.1:\${PORT}"
     # Launch in locked-down App Mode (removes URL bar, browser controls, and disables DevTools)
     for b in google-chrome google-chrome-stable chromium chromium-browser brave-browser microsoft-edge; do
         if command -v "\$b" >/dev/null 2>&1; then
@@ -324,20 +337,24 @@ open_browser() {
     fi
 }
 
-if command -v fuser >/dev/null 2>&1 && fuser "\${PORT}/tcp" >/dev/null 2>&1; then
+if command -v curl >/dev/null 2>&1 && curl -kfsS --max-time 1 "https://127.0.0.1:\${PORT}/secure/status" >/dev/null 2>&1; then
     echo "Aether Mirror server is already running on port \${PORT}. Opening dashboard..."
     open_browser
     exit 0
 fi
 
 (
-    for i in \$(seq 1 40); do
-        if command -v fuser >/dev/null 2>&1 && fuser "\${PORT}/tcp" >/dev/null 2>&1; then
+    for i in \$(seq 1 60); do
+        if command -v curl >/dev/null 2>&1 && curl -kfsS --max-time 1 "https://127.0.0.1:\${PORT}/secure/status" >/dev/null 2>&1; then
             break
         fi
         sleep 0.25
     done
-    open_browser
+    if command -v curl >/dev/null 2>&1 && curl -kfsS --max-time 1 "https://127.0.0.1:\${PORT}/secure/status" >/dev/null 2>&1; then
+        open_browser
+    else
+        echo "Aether Mirror did not become ready. Check the server output."
+    fi
 ) &
 
 exec ./start.sh
@@ -427,7 +444,7 @@ EOF
 export PATH="\$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin:\$PATH"
 APP_DIR="${INSTALL_DIR}"
 cd "\$APP_DIR" || exit 1
-open "http://localhost:3000"
+open "https://127.0.0.1:3000"
 exec ./start.sh
 EOF
     chmod +x "${MACOS_BUNDLE}/Contents/MacOS/aether-mirror"

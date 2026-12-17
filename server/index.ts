@@ -1,15 +1,17 @@
-import http from 'http';
-import { parse } from 'url';
+import { sendGesture } from './touch';
+import { normalize } from '../src/lib/input';
+import { randomInt } from 'node:crypto';
+import { gateway, Client } from './gateway';
 import next from 'next';
-import { WebSocketServer, WebSocket } from 'ws';
+import { WebSocket } from 'ws';
 import net from 'net';
-import { AdbManager, DeviceInfo } from './adb';
+import { AdbManager } from './adb';
 
 const dev = process.env.NODE_ENV !== 'production';
 const app = next({ dev });
 const handle = app.getRequestHandler();
 const PORT = parseInt(process.env.PORT || '3000', 10);
-const BASE_FORWARD_PORT = 27183;
+
 
 export const adb = new AdbManager();
 
@@ -19,234 +21,180 @@ export interface StreamSession {
   videoSocket: net.Socket | null;
   audioSocket?: net.Socket | null;
   audioEnabled?: boolean;
+  nativeTouch?: boolean;
+  control?: net.Socket;
+  videoSize?: {width:number;height:number};
   forwardPort: number;
   width?: number;
   height?: number;
 }
 
-// Multi-device active streaming sessions map (Feature #4)
-const activeSessions = new Map<string, StreamSession>();
-let portOffsetCounter = 0;
-
-function allocateForwardPort(deviceId: string): number {
-  const existing = activeSessions.get(deviceId);
-  if (existing) return existing.forwardPort;
-  const port = BASE_FORWARD_PORT + (portOffsetCounter++ % 40);
-  return port;
-}
-
 app.prepare().then(() => {
-  const server = http.createServer((req, res) => {
-    const parsedUrl = parse(req.url!, true);
-    handle(req, res, parsedUrl);
-  });
+  const {server,wss,access} = gateway(PORT, dev, adb, handle);
+  wss.on('connection', (ws: Client) => {
+    const auth = ws.access;
+    const dimmed = new Set<string>();
+    const pending = new Set<string>();
+    const activeSessions = new Map<string, StreamSession>();
+    const active = () => ws.readyState === WebSocket.OPEN && auth.valid();
+    let generation = 0;
+    let closed = false;
+    const lock = () => {
+      if (closed) return;
+      closed = true;
+      access.audit('locked');
+      auth.revoke();
+      generation++;
+      for (const id of activeSessions.keys()) void stopSession(id);
+      for (const id of dimmed) void adb.setPrivacyMode(id,false);
+      if (ws.readyState === WebSocket.OPEN) ws.terminate();
+    };
+    const timer = setInterval(() => { if (!auth.valid()) lock(); },1000);
+    ws.on('error',lock);
+    ws.on('close',() => { clearInterval(timer); lock(); });
 
-  const wss = new WebSocketServer({
-    server,
-    path: '/ws',
-    perMessageDeflate: false,
-  });
-
-  interface ExtendedWebSocket extends WebSocket {
-    activeDeviceId?: string;
-  }
-
-  let stopTimeout: NodeJS.Timeout | null = null;
-
-  wss.on('connection', (ws: ExtendedWebSocket) => {
-    console.log('[WS] Client connected');
-    if (stopTimeout) {
-      clearTimeout(stopTimeout);
-      stopTimeout = null;
+    async function start(deviceId:string, nativeTouch:boolean, audio:boolean) {
+      await adb.ordered('stream:' + deviceId, async () => {
+        const allowed = () => active() && auth.devices.has(deviceId);
+        if (!allowed()) return;
+        const devices = await adb.getDevices();
+        if (!devices.some(d => d.id === deviceId && d.status === 'device') || !allowed()) {
+          auth.devices.delete(deviceId);
+          return;
+        }
+        await stopSession(deviceId);
+        if (!allowed() || !await adb.pushServer(deviceId) || !allowed()) return;
+        const scid = randomInt(1, 0x80000000).toString(16).padStart(8,'0');
+        const forwardPort = await adb.forwardPort(deviceId,scid);
+        if (!forwardPort) return;
+        if (!allowed()) {
+          await adb.removeForward(deviceId,forwardPort);
+          return;
+        }
+        const proc = adb.spawnServer(deviceId,scid,nativeTouch,audio);
+        const session: StreamSession = {
+          deviceId, serverProc:proc, nativeTouch, videoSocket:null,
+          audioEnabled:audio, forwardPort,
+        };
+        activeSessions.set(deviceId,session);
+        access.audit('stream-start');
+        const failed = () => {
+          if (activeSessions.get(deviceId) === session) end(deviceId);
+        };
+        proc.once('error',failed);
+        proc.once('exit',failed);
+        if (audio) {
+          access.audit('capture-on');
+          await adb.muteDeviceSpeaker(deviceId);
+          if (!allowed() || activeSessions.get(deviceId) !== session) {
+            await adb.unmuteDeviceSpeaker(deviceId);
+            return;
+          }
+        }
+        setTimeout(() => {
+          if (allowed() && activeSessions.get(deviceId) === session)
+            connectToScrcpyVideo(deviceId,forwardPort);
+        },1000);
+        setTimeout(() => { if (!session.width) failed(); },12000);
+      });
+      if (active() && !activeSessions.has(deviceId)) end(deviceId);
     }
 
-    const sendLog = (message: string) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'log', message, timestamp: Date.now() }));
-      }
-    };
+    function end(deviceId:string) {
+      if (dimmed.delete(deviceId)) void adb.setPrivacyMode(deviceId,false);
+      pending.delete(deviceId);
+      auth.devices.delete(deviceId);
+      void stopSession(deviceId);
+      if (active()) ws.send(JSON.stringify({type:'stream-stopped',deviceId}));
+    }
 
-    sendLog(`Connected to Android Screen Copy backend server.`);
-
-    ws.on('message', async (data: Buffer | string) => {
+    ws.on('message', async (data, binary) => {
       try {
-        let textPayload = '';
-        if (Buffer.isBuffer(data)) {
-          // Check for Layer 5 Obfuscated Binary Frame (Magic header 0xAA 0x55 with XOR mask 0x5C)
-          if (data.length > 2 && data[0] === 0xAA && data[1] === 0x55) {
-            const unmasked = Buffer.alloc(data.length - 2);
-            for (let i = 2; i < data.length; i++) {
-              unmasked[i - 2] = data[i] ^ 0x5C;
-            }
-            textPayload = unmasked.toString('utf-8');
-          } else {
-            textPayload = data.toString('utf-8');
-          }
-        } else {
-          textPayload = data.toString();
-        }
-
-        const msg = JSON.parse(textPayload);
-
+        if (binary || !active()) return lock();
+        const msg = auth.command(data.toString());
+        if (msg.type === 'lock') return lock();
+        if (msg.type === 'activity') return;
+        if (!['get-devices','ping','start-stream','cancel-input'].includes(msg.type) &&
+            (msg.type !== 'stop-stream' && (!auth.devices.has(msg.deviceId) || !activeSessions.has(msg.deviceId)))) return;
         switch (msg.type) {
           case 'get-devices': {
             const devices = await adb.getDevices();
-            ws.send(JSON.stringify({ type: 'devices', devices }));
-            break;
-          }
-
-          case 'select-device': {
-            if (msg.deviceId) {
-              ws.activeDeviceId = msg.deviceId;
+            for (const id of auth.devices) {
+              if (!devices.some(d => d.id === id && d.status === 'device')) end(id);
             }
+            if (active()) ws.send(JSON.stringify({type:'devices',devices}));
             break;
           }
-
           case 'start-stream': {
-            const deviceId = msg.deviceId;
-            if (!deviceId) return;
-
-            ws.activeDeviceId = deviceId;
-            sendLog(`Preparing stream for device: ${deviceId}...`);
-
-            // Stop any existing session for this specific device
-            await stopSession(deviceId);
-            await adb.killAllScrcpyServers(deviceId);
-
-            // 1. Push scrcpy-server.jar to device
-            sendLog(`Pushing scrcpy-server to ${deviceId}...`);
-            const pushed = await adb.pushServer(deviceId);
-            if (!pushed) {
-              sendLog(`[Error] Failed to push scrcpy-server to ${deviceId}.`);
-              return;
-            }
-
-            // 2. Set up ADB forward
-            const forwardPort = allocateForwardPort(deviceId);
-            sendLog(`Setting up ADB port forward (tcp:${forwardPort})...`);
-            const forwarded = await adb.forwardPort(deviceId, forwardPort);
-            if (!forwarded) {
-              sendLog(`[Error] Failed to forward ADB port.`);
-              return;
-            }
-
-            // 3. Spawn safe server process on device
-            sendLog(`Spawning safe scrcpy-server on Android (${deviceId})...`);
-            const proc = adb.spawnServer(deviceId);
-
-            const session: StreamSession = {
-              deviceId,
-              serverProc: proc,
-              videoSocket: null,
-              audioSocket: null,
-              audioEnabled: false,
-              forwardPort,
-            };
-            activeSessions.set(deviceId, session);
-
-            // Ensure phone speaker volume is unmuted by default on start
-            await adb.unmuteDeviceSpeaker(deviceId);
-
-            // 4. Connect video stream socket
-            setTimeout(() => {
-              sendLog(`Connecting to video stream for ${deviceId}...`);
-              connectToScrcpyVideo(deviceId, forwardPort, wss, sendLog);
-            }, 1000);
+            if (typeof msg.deviceId !== 'string' || auth.devices.has(msg.deviceId) || pending.has(msg.deviceId)) return;
+            pending.add(msg.deviceId);
+            const connected = await adb.getDevices();
+            if (!active() || !pending.delete(msg.deviceId) ||
+                !connected.some(d => d.id === msg.deviceId && d.status === 'device')) return;
+            auth.devices.add(msg.deviceId);
+            await start(msg.deviceId,msg.nativeTouch === true,false);
             break;
           }
-
           case 'stop-stream': {
-            const targetDev = msg.deviceId;
-            if (targetDev) {
-              sendLog(`Stopping stream for ${targetDev}...`);
-              await stopSession(targetDev);
-              for (const client of wss.clients) {
-                if (client.readyState === WebSocket.OPEN) {
-                  client.send(JSON.stringify({ type: 'stream-stopped', deviceId: targetDev }));
-                }
-              }
-            } else {
-              sendLog(`Stopping all active streams...`);
-              await stopAllSessions();
-              for (const client of wss.clients) {
-                if (client.readyState === WebSocket.OPEN) {
-                  client.send(JSON.stringify({ type: 'stream-stopped' }));
-                }
-              }
-            }
+            if (pending.has(msg.deviceId) || auth.devices.has(msg.deviceId)) end(msg.deviceId);
             break;
           }
 
-          // Safe, physical-pixel accurate touch tap (Proportional multi-boxing aware)
-          case 'tap': {
-            const targetIds = await getTargetDeviceIds(msg.deviceId, msg.syncAll);
-            for (const id of targetIds) {
-              let tapX = msg.x;
-              let tapY = msg.y;
-              // If multi-box syncing with normalized coordinates, scale proportionally to target device
-              if (msg.syncAll && typeof msg.normX === 'number' && typeof msg.normY === 'number') {
-                const session = activeSessions.get(id);
-                let targetW = session?.width;
-                let targetH = session?.height;
-                if (!targetW || !targetH) {
-                  const size = await adb.getDeviceScreenSize(id);
-                  targetW = size.width;
-                  targetH = size.height;
-                }
-                tapX = Math.round(msg.normX * targetW);
-                tapY = Math.round(msg.normY * targetH);
-              }
-              if (typeof tapX === 'number' && typeof tapY === 'number') {
-                adb.injectTap(id, tapX, tapY);
-              }
-            }
+          case 'cancel-input':
+            generation++;
             break;
-          }
-
-          // Safe, optimal swipe flick (Proportional multi-boxing aware)
-          case 'swipe': {
-            const targetIds = await getTargetDeviceIds(msg.deviceId, msg.syncAll);
-            for (const id of targetIds) {
-              let x1 = msg.x1;
-              let y1 = msg.y1;
-              let x2 = msg.x2;
-              let y2 = msg.y2;
-              if (msg.syncAll && typeof msg.normX1 === 'number' && typeof msg.normY1 === 'number') {
-                const session = activeSessions.get(id);
-                let targetW = session?.width;
-                let targetH = session?.height;
-                if (!targetW || !targetH) {
-                  const size = await adb.getDeviceScreenSize(id);
-                  targetW = size.width;
-                  targetH = size.height;
-                }
-                x1 = Math.round(msg.normX1 * targetW);
-                y1 = Math.round(msg.normY1 * targetH);
-                x2 = Math.round((msg.normX2 ?? msg.normX1) * targetW);
-                y2 = Math.round((msg.normY2 ?? msg.normY1) * targetH);
-              }
-              adb.injectSwipe(id, x1, y1, x2, y2, msg.duration || 150);
-            }
-            break;
-          }
-
-          case 'key': {
-            const targetIds = await getTargetDeviceIds(msg.deviceId, msg.syncAll);
-            for (const id of targetIds) {
-              if (typeof msg.code === 'number') {
-                adb.injectKey(id, msg.code);
-              }
-            }
-            break;
-          }
-
+          case 'context':
+          case 'launch_app':
+          case 'tap':
+          case 'swipe':
+          case 'key':
           case 'text': {
-            const targetIds = await getTargetDeviceIds(msg.deviceId, msg.syncAll);
-            for (const id of targetIds) {
-              if (msg.text) {
-                adb.injectText(id, msg.text);
+            const epoch = generation;
+            const expires = Date.now() + (msg.replay ? 18000 : 3000);
+            const targets = [msg.deviceId];
+            await Promise.all(targets.map(async id => {
+              const session = activeSessions.get(id);
+              const valid = () => Date.now() < expires && active() && activeSessions.get(id) === session &&
+                (!msg.replay || epoch === generation) && !session?.videoSocket?.destroyed;
+              const reply = (data: object) => {
+                if (ws.readyState === WebSocket.OPEN)
+                  ws.send(JSON.stringify({ type: 'input-result', requestId: msg.requestId, deviceId: id, action: msg.type, ...data }));
+              };
+              try {
+                await adb.ordered(id, async () => {
+                  if (!session?.width || !session.height || !valid()) throw Error('Start mirroring this device first');
+                  const size = { width: session.width, height: session.height };
+                  const ctx = msg.record || msg.type === 'context' || msg.type === 'launch_app' ? await adb.context(id, !!msg.record) : undefined;
+                  if (!valid()) throw Error('Input cancelled');
+                  if (ctx) {
+                    session.width = ctx.width;
+                    session.height = ctx.height;
+                  }
+                  if (msg.type === 'launch_app') {
+                    if (ctx?.locked !== false) throw Error('Unlock the device first');
+                    await adb.launch(id, msg.packageName);
+                  } else if (msg.type !== 'context') {
+                    const step = { ...msg, keyCode: msg.code ?? msg.keyCode,
+                      normX: msg.normX ?? msg.normX1, normY: msg.normY ?? msg.normY1 };
+                    if (msg.record && (!ctx?.packageName || ctx.locked !== false))
+                      throw Error('Cannot verify unlocked foreground app');
+                    const action = step.normX == null ? normalize(step, size) : step;
+                    if (!msg.replay && !msg.record && session.nativeTouch && session.videoSize &&
+                        session.control?.writable && !session.control.connecting && ['tap','swipe'].includes(msg.type)) {
+                      const video = session.videoSize;
+                      const rotated = (video.width > video.height) !== (size.width > size.height);
+                      await sendGesture(session.control, action, rotated ? {width:video.height,height:video.width} : video);
+                      reply({ native: true });
+                      return;
+                    }
+                    await adb.execute(id, action, ctx || size, !!msg.replay, valid);
+                  }
+                  reply({ ctx });
+                });
+              } catch (error) {
+                reply({ error: (error as Error).message });
               }
-            }
+            }));
             break;
           }
 
@@ -254,106 +202,31 @@ app.prepare().then(() => {
           case 'set-privacy-mode': {
             if (msg.deviceId) {
               const success = await adb.setPrivacyMode(msg.deviceId, !!msg.enabled);
+              if (success && msg.enabled) {
+                if (!active() || !auth.devices.has(msg.deviceId)) {
+                  await adb.setPrivacyMode(msg.deviceId,false);
+                  return;
+                }
+                dimmed.add(msg.deviceId);
+              } else if (success) dimmed.delete(msg.deviceId);
               ws.send(JSON.stringify({
                 type: 'privacy-mode-status',
                 deviceId: msg.deviceId,
                 enabled: !!msg.enabled,
                 success
               }));
-              sendLog(msg.enabled ? `👁️ Privacy Mode ENABLED on ${msg.deviceId} (screen blanked).` : `👁️ Privacy Mode DISABLED on ${msg.deviceId} (screen restored).`);
-            }
-            break;
-          }
-
-          // Feature #7: Dual-Mode Wired & Wireless Links
-          case 'get-device-ip': {
-            if (msg.deviceId) {
-              const ip = await adb.getDeviceIp(msg.deviceId);
-              ws.send(JSON.stringify({
-                type: 'device-ip-result',
-                deviceId: msg.deviceId,
-                ip
-              }));
-            }
-            break;
-          }
-
-          case 'switch-tcpip': {
-            if (msg.deviceId) {
-              sendLog(`Switching ${msg.deviceId} to Wi-Fi TCP/IP mode on port 5555...`);
-              const ok = await adb.switchToTcpip(msg.deviceId, 5555);
-              if (!ok) {
-                ws.send(JSON.stringify({
-                  type: 'switch-tcpip-result',
-                  deviceId: msg.deviceId,
-                  success: false,
-                  message: 'Failed to switch to tcpip 5555'
-                }));
-                break;
-              }
-
-              const ip = await adb.getDeviceIp(msg.deviceId);
-              if (!ip) {
-                ws.send(JSON.stringify({
-                  type: 'switch-tcpip-result',
-                  deviceId: msg.deviceId,
-                  success: false,
-                  message: 'Could not detect device Wi-Fi IP address'
-                }));
-                break;
-              }
-
-              sendLog(`Device Wi-Fi IP is ${ip}. Connecting wirelessly...`);
-              const connectResult = await adb.connectWireless(ip, 5555);
-              ws.send(JSON.stringify({
-                type: 'switch-tcpip-result',
-                deviceId: msg.deviceId,
-                ip,
-                success: connectResult.success,
-                message: connectResult.message
-              }));
-            }
-            break;
-          }
-
-          case 'connect-wireless': {
-            if (msg.ip) {
-              sendLog(`Connecting to wireless device at ${msg.ip}:${msg.port || 5555}...`);
-              const res = await adb.connectWireless(msg.ip, msg.port || 5555);
-              ws.send(JSON.stringify({
-                type: 'wireless-result',
-                success: res.success,
-                message: res.message
-              }));
-            }
-            break;
-          }
-
-          case 'pair-wireless': {
-            if (msg.ip && msg.port && msg.code) {
-              sendLog(`Pairing wireless device at ${msg.ip}:${msg.port}...`);
-              const pairRes = await adb.pairWireless(msg.ip, msg.port, msg.code);
-              if (pairRes.success && msg.connectPort) {
-                sendLog(`Pairing successful! Connecting to ${msg.ip}:${msg.connectPort}...`);
-                const connRes = await adb.connectWireless(msg.ip, msg.connectPort);
-                ws.send(JSON.stringify({
-                  type: 'wireless-result',
-                  success: connRes.success,
-                  message: connRes.message
-                }));
-              } else {
-                ws.send(JSON.stringify({
-                  type: 'wireless-result',
-                  success: pairRes.success,
-                  message: pairRes.message
-                }));
-              }
             }
             break;
           }
 
           // Feature #3: Context-Aware Game Detection
           case 'check-game-mode': {
+            const session = activeSessions.get(msg.deviceId);
+            if (session?.width && session.height) {
+              const size = await adb.getDeviceScreenSize(msg.deviceId, {width: session.width, height: session.height});
+              Object.assign(session, size);
+              ws.send(JSON.stringify({ type: 'display', deviceId: msg.deviceId, ...size }));
+            }
             if (msg.deviceId) {
               const pkg = await adb.getForegroundPackage(msg.deviceId);
               let isGame = false;
@@ -370,23 +243,6 @@ app.prepare().then(() => {
             break;
           }
 
-          // Feature #6: Smart Clipboard Sync (Bidirectional)
-          case 'clipboard-paste': {
-            if (msg.deviceId && msg.text) {
-              const ok = await adb.pasteClipboard(msg.deviceId, msg.text);
-              sendLog(ok ? `📋 Synced clipboard to device.` : `[Error] Failed to paste clipboard.`);
-            }
-            break;
-          }
-
-          case 'clipboard-fetch': {
-            if (msg.deviceId) {
-              const text = await adb.getClipboard(msg.deviceId);
-              ws.send(JSON.stringify({ type: 'clipboard-update', deviceId: msg.deviceId, text }));
-            }
-            break;
-          }
-
           // Latency Measurement Ping / Pong
           case 'ping': {
             ws.send(JSON.stringify({ type: 'pong', timestamp: msg.timestamp }));
@@ -395,31 +251,10 @@ app.prepare().then(() => {
 
           // Feature #1: Audio Routing Toggle (PC vs Phone Speaker)
           case 'set-audio-stream': {
-            if (msg.deviceId) {
-              const session = activeSessions.get(msg.deviceId);
-              if (session) {
-                session.audioEnabled = !!msg.enabled;
-              }
-              if (msg.enabled) {
-                await adb.muteDeviceSpeaker(msg.deviceId);
-                sendLog(`[Audio]: Routing ${msg.deviceId} audio to PC speakers (phone speaker muted).`);
-              } else {
-                await adb.unmuteDeviceSpeaker(msg.deviceId);
-                sendLog(`[Audio]: Detached PC audio for ${msg.deviceId}. Audio playing on phone speaker.`);
-              }
-            }
-            break;
-          }
-
-          // Feature #5: Dynamic Adaptive Bitrate Adjustment
-          case 'set-bitrate': {
-            if (msg.deviceId && msg.bitRate) {
-              sendLog(
-                `[ABR]: Stream quality adjusted for ${msg.deviceId}: ${Math.round(
-                  msg.bitRate / 1000
-                )}kbps @ ${msg.maxFps || 60} FPS`
-              );
-            }
+            const session = activeSessions.get(msg.deviceId);
+            if (!session || typeof msg.enabled !== 'boolean') return;
+            if (!msg.enabled) session.audioEnabled = false;
+            await start(msg.deviceId, !!session.nativeTouch, msg.enabled);
             break;
           }
 
@@ -428,7 +263,6 @@ app.prepare().then(() => {
             if (msg.deviceId && typeof msg.level === 'number') {
               const unplug = msg.unplug ?? true;
               await adb.setBatteryMock(msg.deviceId, msg.level, unplug);
-              sendLog(`[Hardware Mock]: Battery set to ${msg.level}% (${unplug ? 'Unplugged' : 'Charging'}) on ${msg.deviceId}`);
               ws.send(JSON.stringify({
                 type: 'hardware-mock-updated',
                 deviceId: msg.deviceId,
@@ -442,7 +276,6 @@ app.prepare().then(() => {
           case 'reset-battery-mock': {
             if (msg.deviceId) {
               await adb.resetBatteryMock(msg.deviceId);
-              sendLog(`[Hardware Mock]: Battery restored to real hardware state on ${msg.deviceId}`);
               ws.send(JSON.stringify({
                 type: 'hardware-mock-reset',
                 deviceId: msg.deviceId,
@@ -454,7 +287,6 @@ app.prepare().then(() => {
           case 'set-airplane-mode': {
             if (msg.deviceId && typeof msg.enabled === 'boolean') {
               await adb.setAirplaneMode(msg.deviceId, msg.enabled);
-              sendLog(`[Hardware Mock]: Airplane mode ${msg.enabled ? 'ENABLED' : 'DISABLED'} on ${msg.deviceId}`);
               ws.send(JSON.stringify({
                 type: 'airplane-mode-updated',
                 deviceId: msg.deviceId,
@@ -467,8 +299,7 @@ app.prepare().then(() => {
           // Feature #7: Auto-Wake & Keep-Awake Guard
           case 'auto-wake-device': {
             if (msg.deviceId) {
-              await adb.autoWakeAndUnlock(msg.deviceId);
-              sendLog(`[Auto-Wake]: Woke up and unlocked keyguard on ${msg.deviceId}`);
+              await adb.wakeDevice(msg.deviceId);
             }
             break;
           }
@@ -476,98 +307,46 @@ app.prepare().then(() => {
           case 'set-keep-awake': {
             if (msg.deviceId && typeof msg.stayAwake === 'boolean') {
               await adb.setKeepAwake(msg.deviceId, msg.stayAwake);
-              sendLog(`[Keep-Awake Guard]: Screen stay-awake set to ${msg.stayAwake} on ${msg.deviceId}`);
             }
             break;
           }
         }
-      } catch (err: any) {
-        console.error('[WS Message Error]', err);
+      } catch {
+        access.audit('rejected');
+        lock();
       }
     });
-
-    ws.on('close', () => {
-      console.log('[WS] Client disconnected');
-      if (wss.clients.size === 0) {
-        if (stopTimeout) clearTimeout(stopTimeout);
-        stopTimeout = setTimeout(() => {
-          if (wss.clients.size === 0) {
-            console.log('[WS] No active browser clients for 4s. Cleaning up streaming sessions.');
-            stopAllSessions();
-          }
-        }, 4000);
-      }
-    });
-  });
-
-  let cachedDevices: DeviceInfo[] = [];
-  let lastDeviceQueryTime = 0;
-
-  async function getTargetDeviceIds(requestedId?: string, syncAll?: boolean): Promise<string[]> {
-    if (syncAll) {
-      const now = Date.now();
-      if (now - lastDeviceQueryTime > 2000 || cachedDevices.length === 0) {
-        try {
-          cachedDevices = await adb.getDevices();
-          lastDeviceQueryTime = now;
-        } catch (e) {}
-      }
-      const readyDevices = cachedDevices.filter((d) => d.status === 'device').map((d) => d.id);
-      if (readyDevices.length > 0) {
-        return readyDevices;
-      }
-      if (activeSessions.size > 0) {
-        return Array.from(activeSessions.keys());
-      }
-    }
-    if (requestedId) return [requestedId];
-    return [];
-  }
 
   async function stopSession(deviceId: string) {
     const session = activeSessions.get(deviceId);
-    if (session) {
-      try {
-        if (session.videoSocket) {
-          session.videoSocket.destroy();
-        }
-        if (session.audioSocket) {
-          session.audioSocket.destroy();
-        }
-        if (session.serverProc) {
-          session.serverProc.kill();
-        }
-        await adb.removeForward(session.deviceId, session.forwardPort);
-        await adb.unmuteDeviceSpeaker(deviceId);
-        adb.closeDeviceShell(deviceId);
-      } catch (e) {}
-      activeSessions.delete(deviceId);
-      await adb.killAllScrcpyServers(deviceId);
-    }
+    if (!session) return;
+    activeSessions.delete(deviceId);
+    session.control?.destroy();
+    session.videoSocket?.destroy();
+    if (session.audioSocket) access.audit('capture-off');
+    session.audioSocket?.destroy();
+    session.serverProc.kill();
+    access.audit('stream-stop');
+    await Promise.all([adb.removeForward(deviceId,session.forwardPort),adb.unmuteDeviceSpeaker(deviceId)]);
   }
 
-  async function stopAllSessions() {
-    adb.closeShell();
-    const ids = Array.from(activeSessions.keys());
-    for (const id of ids) {
-      await stopSession(id);
-    }
-    activeSessions.clear();
+  function connectControl(session: StreamSession) {
+    if (!session.nativeTouch || !active() || activeSessions.get(session.deviceId) !== session) return;
+    const control = net.connect(session.forwardPort, '127.0.0.1');
+    session.control = control;
+    control.setNoDelay(true);
+    control.resume();
+    control.on('error', () => {});
   }
 
-  function connectToScrcpyVideo(
-    deviceId: string,
-    port: number,
-    wss: WebSocketServer,
-    sendLog: (msg: string) => void
-  ) {
+  function connectToScrcpyVideo(deviceId:string,port:number) {
     const socket = new net.Socket();
     socket.setNoDelay(true);
 
     const session = activeSessions.get(deviceId);
-    if (session) {
-      session.videoSocket = socket;
-    }
+    if (!session) return;
+    session.videoSocket = socket;
+    const current = () => active() && activeSessions.get(deviceId) === session && auth.devices.has(deviceId);
 
     let buffer = Buffer.alloc(0);
     let state: 'DUMMY' | 'CODEC_METADATA' | 'PACKET_HEADER' | 'PACKET_PAYLOAD' = 'DUMMY';
@@ -577,10 +356,11 @@ app.prepare().then(() => {
     let currentIsConfig = false;
 
     socket.connect(port, '127.0.0.1', () => {
-      sendLog(`Successfully connected to video stream for ${deviceId}.`);
       // Connect to audio socket sequentially as required by scrcpy-server protocol
       setTimeout(() => {
-        connectToScrcpyAudio(deviceId, port, wss, sendLog);
+        if (activeSessions.get(deviceId) !== session) return;
+        if (session.audioEnabled) connectToScrcpyAudio(deviceId,port);
+        else connectControl(session);
       }, 150);
     });
 
@@ -607,17 +387,17 @@ app.prepare().then(() => {
               const height = buffer.readUInt32BE(8);
 
               // Query physical display resolution (e.g. 1080x2373)
-              const physical = await adb.getDeviceScreenSize(deviceId);
-
-              const session = activeSessions.get(deviceId);
+              socket.pause();
+              const physical = await adb.getDeviceScreenSize(deviceId, { width, height });
+              if (!current()) return;
+              socket.resume();
               if (session) {
+                session.videoSize = {width,height};
                 session.width = physical.width || width;
                 session.height = physical.height || height;
               }
 
-              sendLog(`Stream Online: [${deviceId}] ${codecId.toUpperCase()} @ ${width}x${height} (Physical: ${physical.width}x${physical.height})`);
 
-              // Broadcast metadata to all connected clients
               const metaMsg = JSON.stringify({
                 type: 'meta',
                 deviceId,
@@ -628,11 +408,7 @@ app.prepare().then(() => {
                 physicalHeight: physical.height,
               });
 
-              for (const client of wss.clients) {
-                if (client.readyState === WebSocket.OPEN) {
-                  client.send(metaMsg);
-                }
-              }
+              if (current()) ws.send(metaMsg);
 
               buffer = buffer.subarray(12);
               state = 'PACKET_HEADER';
@@ -682,12 +458,7 @@ app.prepare().then(() => {
               msg.writeBigUInt64BE(currentPts, 3 + idLen);
               payload.copy(msg, 11 + idLen);
 
-              // Broadcast video frame to all connected clients for parallel decoding
-              for (const client of wss.clients) {
-                if (client.readyState === WebSocket.OPEN) {
-                  client.send(msg);
-                }
-              }
+              if (current()) ws.send(msg);
 
               state = 'PACKET_HEADER';
             } else {
@@ -699,26 +470,14 @@ app.prepare().then(() => {
       }
     });
 
-    socket.on('error', (err) => {
-      sendLog(`[Video Socket Error - ${deviceId}]: ${err.message}`);
-    });
+    socket.on('error', () => {});
 
     socket.on('close', () => {
-      sendLog(`Video stream closed for ${deviceId}.`);
-      for (const client of wss.clients) {
-        if (client.readyState === WebSocket.OPEN) {
-          client.send(JSON.stringify({ type: 'stream-stopped', deviceId }));
-        }
-      }
+      if (current()) end(deviceId);
     });
   }
 
-  function connectToScrcpyAudio(
-    deviceId: string,
-    port: number,
-    wss: WebSocketServer,
-    sendLog: (msg: string) => void
-  ) {
+  function connectToScrcpyAudio(deviceId:string,port:number) {
     const socket = new net.Socket();
     socket.setNoDelay(true);
 
@@ -733,7 +492,7 @@ app.prepare().then(() => {
     let currentPacketSize = 0;
 
     socket.connect(port, '127.0.0.1', () => {
-      sendLog(`Successfully connected to audio stream for ${deviceId}.`);
+      if (session) connectControl(session);
     });
 
     socket.on('data', (chunk: Buffer) => {
@@ -745,7 +504,6 @@ app.prepare().then(() => {
           case 'CODEC_METADATA': {
             if (buffer.length >= 4) {
               const audioCodec = buffer.subarray(0, 4).toString('utf8');
-              sendLog(`Audio Online: [${deviceId}] Codec: ${audioCodec.replace(/\0/g, '')}`);
               buffer = buffer.subarray(4);
               state = 'PACKET_HEADER';
             } else {
@@ -772,9 +530,7 @@ app.prepare().then(() => {
               const payload = buffer.subarray(0, currentPacketSize);
               buffer = buffer.subarray(currentPacketSize);
 
-              const currentSession = activeSessions.get(deviceId);
-              // Forward audio frame when routing to PC is enabled
-              if (!currentSession || currentSession.audioEnabled !== false) {
+              if (session?.audioEnabled && active() && activeSessions.get(deviceId) === session && auth.devices.has(deviceId)) {
                 const devIdBuf = Buffer.from(deviceId, 'ascii');
                 const idLen = devIdBuf.length;
 
@@ -790,11 +546,7 @@ app.prepare().then(() => {
                 msg.writeBigUInt64BE(currentPts, 2 + idLen);
                 payload.copy(msg, 10 + idLen);
 
-                for (const client of wss.clients) {
-                  if (client.readyState === WebSocket.OPEN) {
-                    client.send(msg);
-                  }
-                }
+                ws.send(msg);
               }
 
               state = 'PACKET_HEADER';
@@ -807,23 +559,14 @@ app.prepare().then(() => {
       }
     });
 
-    socket.on('error', (err) => {
-      console.log(`[Audio Socket - ${deviceId}]: ${err.message}`);
-    });
-
+    socket.on('error', () => {});
     socket.on('close', () => {
-      const s = activeSessions.get(deviceId);
-      if (s) {
-        s.audioSocket = null;
-      }
+      if (session && activeSessions.get(deviceId) === session && session.audioEnabled) end(deviceId);
     });
   }
+  });
 
-  server.listen(PORT, () => {
-    console.log(`\n======================================================`);
-    console.log(`  🚀 Android Web Mirror Server Running`);
-    console.log(`  🌐 Dashboard: http://localhost:${PORT}`);
-    console.log(`  ⚡ WebSocket: ws://localhost:${PORT}/ws`);
-    console.log(`======================================================\n`);
+  server.listen(PORT,'127.0.0.1', () => {
+    console.info('Aether Mirror · Secure Mode · https://127.0.0.1:' + PORT);
   });
 });
