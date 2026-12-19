@@ -20,8 +20,8 @@ import { screenRecorder } from '@/lib/screenRecorder';
 import { DeviceInfo, StreamMeta, HardwareMockState, MacroCondition } from '@/lib/types';
 import { Context } from '@/lib/input';
 import { SecureGate } from '@/components/SecureGate';
-import { connect, Connection } from '@/lib/secureSession';
-import { Cast, ShieldCheck } from 'lucide-react';
+import { connect, Connection, fetchMcpToken } from '@/lib/secureSession';
+import { Cast, ShieldCheck, KeyRound, RotateCcw } from 'lucide-react';
 
 export default function Home() {
   return <SecureGate>{(session,lock) => <Dashboard session={session} lock={lock}/>}</SecureGate>;
@@ -74,9 +74,8 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
   // Feature #4: Multi-Device Sync Input Toggle
   const [syncAll, setSyncAll] = useState<boolean>(false);
 
-  // Feature #10: Quick-Draw Privacy Mode State
-  const [dimmed, setDimmed] = useState<Record<string,boolean>>({});
-  const privacyMode = !!dimmed[selectedDeviceId];
+  const [rootAllowlists, setRootAllowlists] = useState<Record<string, string[]>>({});
+  const [mcpCopied, setMcpCopied] = useState(false);
 
   // Feature #3: Context-Aware Game Detection State
   const [isGameActive, setIsGameActive] = useState<boolean>(false);
@@ -187,6 +186,8 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
       setActiveRipple({ x, y, isSwipe, x2, y2, id: Date.now() }),
     onLog: addLog,
   });
+  const macroRecorderRef = useRef(macroRecorder);
+  macroRecorderRef.current = macroRecorder;
 
   // Feature #1: Point-and-Click Inspector Coordinate Receiver
   const handleInspectCoordinate = useCallback(
@@ -522,14 +523,29 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
                 return next;
               });
               if (stoppedDevId === selectedDeviceIdRef.current) audio.resetAudio();
-              setDimmed(prev => ({...prev,[stoppedDevId]:false}));
               resetDecoder(stoppedDevId);
             }
             break;
           }
 
-          case 'privacy-mode-status': {
-            if (msg.success) setDimmed(prev => ({...prev,[msg.deviceId]:msg.enabled}));
+          case 'root-allowlist-updated': {
+            if (msg.deviceId && Array.isArray(msg.packages)) {
+              setRootAllowlists(prev => ({ ...prev, [msg.deviceId]: msg.packages }));
+            }
+            break;
+          }
+
+          case 'macro-workflow-received': {
+            if (msg.workflow && (!msg.deviceId || msg.deviceId === selectedDeviceIdRef.current)) {
+              macroRecorderRef.current?.loadAiWorkflow(msg.workflow, msg.autoQueue !== false, msg.countdownSeconds ?? 30);
+            }
+            break;
+          }
+
+          case 'dynamic-session-proposed': {
+            if (msg.goal && (!msg.deviceId || msg.deviceId === selectedDeviceIdRef.current)) {
+              macroRecorderRef.current?.proposeDynamicSession(msg.goal, msg.countdownSeconds ?? 30);
+            }
             break;
           }
 
@@ -781,19 +797,6 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
     setDetectedUsbDevice(null);
   }, [detectedUsbDevice, addLog]);
 
-  // Toggle Quick-Draw Privacy Mode
-  const togglePrivacyMode = useCallback(() => {
-    if (!wsRef.current || !selectedDeviceId) return;
-    const nextState = !privacyMode;
-    wsRef.current.send(
-      JSON.stringify({
-        type: 'set-privacy-mode',
-        deviceId: selectedDeviceId,
-        enabled: nextState,
-      })
-    );
-  }, [privacyMode, selectedDeviceId]);
-
   const handleClipboardPaste = (text:string) => {
     if (macroRecorder.isRecording) {
       addLog('Clipboard paste is disabled during recording. Use the text field to record text.');
@@ -864,10 +867,48 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
           </div>
         </div>
 
-        <button type="button" onClick={lock} title="Stop all streams and lock the workspace"
-          className="flex items-center justify-center gap-2 rounded-xl border border-emerald-400/20 bg-emerald-400/10 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-400/20">
-          <ShieldCheck size={16}/> Lock for privacy
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" onClick={lock} title="Stop all streams and lock the workspace"
+            className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-400/20 bg-emerald-400/10 py-2 px-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-400/20">
+            <ShieldCheck size={15}/> Lock for privacy
+          </button>
+          <div className="flex gap-1">
+            <button
+              type="button"
+              disabled={!selectedDeviceId}
+              onClick={() => {
+                if (!selectedDeviceId) return;
+                void fetchMcpToken(selectedDeviceId, false).then(({ token }) =>
+                  navigator.clipboard.writeText(token).then(() => {
+                    setMcpCopied(true);
+                    setTimeout(() => setMcpCopied(false), 2000);
+                  })
+                ).catch(() => {});
+              }}
+              title="Copy rotating per-device MCP token (10m TTL)"
+              className="flex-1 flex items-center justify-center gap-1.5 rounded-xl border border-cyan-400/20 bg-cyan-400/10 py-2 px-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-400/20 disabled:opacity-40"
+            >
+              <KeyRound size={14}/> {mcpCopied ? 'Copied!' : 'MCP Token'}
+            </button>
+            <button
+              type="button"
+              disabled={!selectedDeviceId}
+              onClick={() => {
+                if (!selectedDeviceId) return;
+                void fetchMcpToken(selectedDeviceId, true).then(({ token }) =>
+                  navigator.clipboard.writeText(token).then(() => {
+                    setMcpCopied(true);
+                    setTimeout(() => setMcpCopied(false), 2000);
+                  })
+                ).catch(() => {});
+              }}
+              title="Reset & rotate MCP token for this device"
+              className="flex items-center justify-center rounded-xl border border-amber-400/20 bg-amber-400/10 px-2.5 text-amber-200 hover:bg-amber-400/20 disabled:opacity-40"
+            >
+              <RotateCcw size={14}/>
+            </button>
+          </div>
+        </div>
         {storageError && <p role="alert" className="text-xs text-amber-200">Changes couldn’t be saved. Export your macro before locking.</p>}
 
         {/* Device Manager Glass Card with Dropdown and Refresh */}
@@ -895,6 +936,15 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
           }}
           onStartStream={() => startStream()}
           onStopStream={() => stopStream()}
+          rootAllowlist={rootAllowlists[selectedDeviceId] || []}
+          onUpdateRootAllowlist={(packages) => {
+            if (!wsRef.current || !selectedDeviceId) return;
+            wsRef.current.send(JSON.stringify({
+              type: 'set-root-allowlist',
+              deviceId: selectedDeviceId,
+              packages,
+            }));
+          }}
         />
 
         <MacroEditor
@@ -919,8 +969,10 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
           hasMultipleDevices={devices.length > 1}
           syncAllMacroDevices={macroRecorder.syncAllMacroDevices}
           isRecordingClip={isRecordingClip}
-          onStartRecording={macroRecorder.startRecording}
-          onStopRecording={macroRecorder.stopRecording}
+          aiCountdown={macroRecorder.aiCountdown}
+          dynamicSessionGoal={macroRecorder.dynamicSessionGoal}
+          onCancelAiCountdown={macroRecorder.cancelAiCountdown}
+          onRunAiWorkflowNow={macroRecorder.runAiWorkflowNow}
           onPlay={() => macroRecorder.playWorkflow()}
           onStopPlayback={macroRecorder.stopPlayback}
           onSetSpeed={macroRecorder.setSpeedMultiplier}
@@ -946,7 +998,6 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
           activeDeviceId={selectedDeviceId}
           streamingDeviceIds={streamingDeviceIds}
           syncAll={syncAll}
-          privacyMode={privacyMode}
           viewMode={viewMode}
           isAudioToPc={audio.isAudioToPc}
           audioLevel={audio.audioLevel}
@@ -956,7 +1007,6 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
           qualityTier={abr.currentTier}
           onSelectTab={handleSelectTab}
           onToggleSync={handleToggleSync}
-          onTogglePrivacy={togglePrivacyMode}
           onToggleViewMode={() => setViewMode((prev) => (prev === 'tabs' ? 'split' : 'tabs'))}
           onToggleAudio={isStreaming ? audio.toggleAudioDestination : undefined}
           onOpenPip={pip.openPip}
@@ -1089,13 +1139,11 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
         <ControlsSidebar
           isStreaming={isStreaming}
           isGameActive={isGameActive}
-          privacyMode={privacyMode}
           hardwareMockState={hardwareMockState}
           onSendKey={sendKey}
           onSendText={sendText}
           onClipboardPaste={handleClipboardPaste}
           onToggleGamepad={handleToggleGamepad}
-          onTogglePrivacy={togglePrivacyMode}
           onSetBatteryMock={handleSetBatteryMock}
           onResetBatteryMock={handleResetBatteryMock}
           onSetAirplaneMode={handleSetAirplaneMode}

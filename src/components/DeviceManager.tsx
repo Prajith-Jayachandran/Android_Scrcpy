@@ -1,8 +1,8 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { DeviceInfo } from '../lib/types';
-import { Smartphone, RefreshCw, Play, Square, CheckCircle, AlertTriangle, XCircle, Usb, Plus } from 'lucide-react';
+import { Smartphone, RefreshCw, Play, Square, CheckCircle, AlertTriangle, XCircle, Usb, Plus, ShieldAlert, Lock } from 'lucide-react';
 
 interface DeviceManagerProps {
   nativeTouch: boolean;
@@ -18,6 +18,8 @@ interface DeviceManagerProps {
   isStreaming: boolean;
   onStartStream: () => void;
   onStopStream: () => void;
+  rootAllowlist?: string[];
+  onUpdateRootAllowlist?: (packages: string[]) => void;
 }
 
 export const DeviceManager: React.FC<DeviceManagerProps> = ({
@@ -31,8 +33,11 @@ export const DeviceManager: React.FC<DeviceManagerProps> = ({
   isStreaming,
   onStartStream,
   onStopStream,
+  rootAllowlist = [],
+  onUpdateRootAllowlist,
 }) => {
   const selectedDevice = devices.find((d) => d.id === selectedDeviceId);
+  const [pkgInput, setPkgInput] = useState('');
 
   return (
     <div className="ultra-glass-card rounded-2xl p-5 flex flex-col gap-4 relative overflow-hidden group">
@@ -95,16 +100,39 @@ export const DeviceManager: React.FC<DeviceManagerProps> = ({
           </div>
         </div>
 
-        {/* Status Badge */}
-        <div className="flex items-center gap-2 pt-0.5">
+        {/* Status Badge + Root Badge */}
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
           {selectedDevice ? (
             selectedDevice.status === 'device' ? (
-              <div className="inline-flex items-center gap-1.5 text-emerald-400 bg-emerald-950/40 border border-emerald-500/30 px-3 py-1 rounded-full text-[11px] shadow-[0_0_12px_rgba(16,185,129,0.15)] font-medium">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                <span>
-                  {selectedDevice.model || selectedDevice.product || 'Device'} • Ready via USB
-                </span>
-              </div>
+              <>
+                <div className="inline-flex items-center gap-1.5 text-emerald-400 bg-emerald-950/40 border border-emerald-500/30 px-3 py-1 rounded-full text-[11px] shadow-[0_0_12px_rgba(16,185,129,0.15)] font-medium">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span>
+                    {selectedDevice.model || selectedDevice.product || 'Device'} • Ready via USB
+                  </span>
+                </div>
+                {selectedDevice.rooted !== undefined && (
+                  <div
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold border ${
+                      selectedDevice.rooted
+                        ? 'text-rose-300 bg-rose-950/40 border-rose-500/40'
+                        : 'text-slate-400 bg-slate-900/50 border-slate-700/50'
+                    }`}
+                  >
+                    {selectedDevice.rooted ? (
+                      <>
+                        <ShieldAlert className="w-3 h-3" />
+                        <span>Rooted ({selectedDevice.rootMethod || 'su'})</span>
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="w-3 h-3" />
+                        <span>Non-Rooted</span>
+                      </>
+                    )}
+                  </div>
+                )}
+              </>
             ) : selectedDevice.status === 'unauthorized' ? (
               <div className="inline-flex items-center gap-1.5 text-amber-400 bg-amber-950/40 border border-amber-500/30 px-3 py-1 rounded-full text-[11px] font-medium">
                 <AlertTriangle className="w-3 h-3" />
@@ -138,6 +166,52 @@ export const DeviceManager: React.FC<DeviceManagerProps> = ({
           </button>}
         </div>
         {isStreaming && appCheck && <p role="status" className="mt-2 break-all text-slate-400">{appCheck}</p>}
+        {selectedDevice?.rooted && onUpdateRootAllowlist && (
+          <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-col gap-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-rose-300">
+              Root App Data Allowlist
+            </span>
+            <form
+              className="flex gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const pkg = pkgInput.trim();
+                if (!/^[a-zA-Z][a-zA-Z0-9_.]*$/.test(pkg) || rootAllowlist.includes(pkg)) return;
+                onUpdateRootAllowlist([...rootAllowlist, pkg]);
+                setPkgInput('');
+              }}
+            >
+              <input
+                type="text"
+                value={pkgInput}
+                onChange={(e) => setPkgInput(e.target.value)}
+                placeholder="com.example.app"
+                className="flex-1 bg-slate-950/70 border border-slate-700/70 rounded-lg px-2 py-1 text-[11px] text-slate-100 outline-none focus:border-rose-400"
+              />
+              <button
+                type="submit"
+                className="px-2 py-1 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-200 hover:bg-rose-500/30 text-[11px]"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            </form>
+            {rootAllowlist.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {rootAllowlist.map((pkg) => (
+                  <button
+                    key={pkg}
+                    type="button"
+                    onClick={() => onUpdateRootAllowlist(rootAllowlist.filter((p) => p !== pkg))}
+                    className="px-2 py-0.5 rounded bg-rose-950/50 border border-rose-500/30 text-[10px] text-rose-200 hover:bg-rose-900/60"
+                    title="Click to remove from root allowlist"
+                  >
+                    {pkg} ×
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Streaming Action Controls */}

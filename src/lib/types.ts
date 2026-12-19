@@ -4,6 +4,8 @@ export interface DeviceInfo {
   model?: string;
   product?: string;
   isWireless?: boolean;
+  rooted?: boolean;
+  rootMethod?: 'magisk' | 'kernelsu' | 'su' | 'none';
 }
 
 export interface StreamMeta {
@@ -33,7 +35,21 @@ export type MacroActionType =
   | 'wait_for_package'
   | 'wait_for_text'
   | 'condition'
-  | 'visual_diff';
+  | 'visual_diff'
+  | 'ai_goal'
+  | 'adb_action';
+
+export type AdbNamespace =
+  | 'am'
+  | 'pm'
+  | 'input'
+  | 'settings'
+  | 'dumpsys'
+  | 'cmd'
+  | 'wm'
+  | 'logcat'
+  | 'monkey'
+  | 'su';
 
 export type MacroErrorPolicy = 'abort_and_home' | 'pause_prompt' | 'skip';
 
@@ -78,6 +94,11 @@ export interface MacroStep {
   // Visual Diff Regression (Feature #10)
   baselineImageData?: string;
   diffThresholdPercent?: number;
+  // Dynamic AI / MCP execution
+  goal?: string;
+  adbNamespace?: AdbNamespace;
+  adbArgs?: string[];
+  aiGenerated?: boolean;
 }
 
 export interface MacroWorkflow {

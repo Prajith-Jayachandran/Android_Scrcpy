@@ -77,11 +77,106 @@ Start the mirror, unlock the phone manually and use **Check app** to inspect the
 
 For optional native live gestures, stop the mirror, select **Native live touch**, then start again. Native socket delivery does not verify that Android accepted an event. Keys, recording and replay still use ADB. Switching modes cannot grant missing Android permissions.
 
-1. Use **My macros** to save named versions and load earlier recordings. Export creates a plaintext copy. Old coordinate-only recordings lack app identity and require re-recording.
-2. Record on the selected device. When opening an app from Home, wait for the app to appear before stopping. Confirm the launch step in the timeline. Use **+ Launch** to specify a package explicitly or **+ Wait app** to wait for one.
-3. Replay in the same orientation. For workflows recorded inside an app, open the same screen first. Package and activity checks cannot distinguish every page within one activity. Add a Vision or Diff step before important actions.
+1. Use **My macros** to save named AI-generated workflows and load earlier versions. Export creates a plaintext copy.
+2. Manual recording has been replaced by **AI / MCP Dynamic Workflows**: connect an AI client via MCP to inspect the live screen, run dynamic ADB/UI commands (`ai_goal`, `adb_action`), or push validated workflows (`create_macro_workflow`) with a **30-second pre-playback countdown** (with **Run Now** / **Cancel** controls).
+3. Replay in the same orientation. Add a Vision or Diff step before important actions.
 4. If paused, review the error and current screen before retrying. An input timeout may mean the command already ran. Keep the phone awake for long delays.
 5. Macro Sync All targets streaming phones. Vision and Diff checks and conditional branches require single-device playback.
+
+### 🛡️ Root Detection & App Data Allowlist
+
+- **Root Detection**: Connected USB devices automatically display a **Rooted** (`magisk` / `kernelsu` / `su`) or **Non-Rooted** badge.
+- **Root App Data Allowlist**: When rooted, you can add specific package names to the **Root App Data Allowlist** in the device panel to permit `/data/data/<pkg>` inspection and deep process/network monitoring.
+
+---
+
+## 🤖 MCP Server & Connecting AI Agents
+
+Aether Mirror includes a built-in **Model Context Protocol (MCP)** server with both **Streamable HTTP** (`https://127.0.0.1:3000/mcp`) and a cross-platform **`stdio` bridge** ([`dist/mcp-bridge.js`](file:///home/prajithj/Android_Scrcpy/server/mcp-bridge.ts)), allowing AI agents to dynamically inspect UI trees, capture screenshots, run capability-aware ADB commands, monitor `logcat`/device health, and inspect allowlisted rooted app data.
+
+### Initial MCP Server Setup (One-Time)
+1. Install dependencies, set up local TLS, and build the server + `stdio` bridge:
+   ```bash
+   npm ci
+   npm run setup:tls
+   npm run build
+   ```
+   This generates `dist/mcp-bridge.js` and your local TLS certificate at `~/.aether-mirror/localhost.pem`.
+2. Start Aether Mirror (`npm start` or `aether-mirror`), open `https://127.0.0.1:3000`, and sign in to unlock the dashboard.
+3. For **every connected USB device**, Aether Mirror issues a unique, randomly generated 256-bit MCP token (10-minute TTL) bound to that `deviceId` and writes it to a private `0600` file (`~/.aether-mirror/mcp-<deviceId>.token`, deleted automatically on lock/exit).
+4. [`dist/mcp-bridge.js`](file:///home/prajithj/Android_Scrcpy/server/mcp-bridge.ts) works across **Linux, macOS, Windows**, and **multiple connected devices** with zero config edits:
+   - On each tool/resource call, it inspects `deviceId` (or `android://<deviceId>/...`) and automatically selects that device’s rotating token file.
+   - To pin an AI client to a single phone, set `"AETHER_MCP_DEVICE": "<deviceId>"` in `env`.
+   - You can also use **MCP Token** (copy) and **Reset** (`RotateCcw`) in the dashboard header to immediately invalidate and rotate a device’s token.
+
+### Step 2: Connect Your AI Client
+
+#### 1. OpenAI Codex CLI (`~/.codex/config.toml`)
+Use the `stdio` bridge (recommended for CLI agents—no token editing needed on restarts):
+```toml
+[mcp_servers.aether_mirror]
+command = "node"
+args = ["/path/to/Android_Scrcpy/dist/mcp-bridge.js"]
+
+[mcp_servers.aether_mirror.env]
+AETHER_URL = "https://127.0.0.1:3000"
+```
+Or connect directly over Streamable HTTP (requires `mkcert -install` so the local cert is trusted):
+```toml
+[mcp_servers.aether_mirror]
+url = "https://127.0.0.1:3000/mcp"
+bearer_token_env_var = "AETHER_MCP_TOKEN"
+```
+
+#### 2. Google Antigravity (AGY)
+Add Aether Mirror to your global Antigravity MCP configuration (`~/.gemini/config/mcp_config.json`):
+```json
+{
+  "mcpServers": {
+    "aether-mirror": {
+      "command": "node",
+      "args": ["/path/to/Android_Scrcpy/dist/mcp-bridge.js"],
+      "env": {
+        "AETHER_URL": "https://127.0.0.1:3000"
+      }
+    }
+  }
+}
+```
+*(In development mode without `npm run build`, replace `"args"` with `["--import", "tsx", "/path/to/Android_Scrcpy/server/mcp-bridge.ts"]`.)*
+
+#### 3. Claude Desktop & Claude Code
+- **Claude Desktop** (`claude_desktop_config.json`) or **Claude Code** (`.mcp.json`):
+```json
+{
+  "mcpServers": {
+    "aether-mirror": {
+      "command": "node",
+      "args": ["/path/to/Android_Scrcpy/dist/mcp-bridge.js"],
+      "env": {
+        "AETHER_URL": "https://127.0.0.1:3000"
+      }
+    }
+  }
+}
+```
+
+#### 4. Cursor, Windsurf & Other MCP Clients
+- **`stdio` clients**: Configure `command: "node"`, `args: ["/path/to/Android_Scrcpy/dist/mcp-bridge.js"]`, with `AETHER_URL=https://127.0.0.1:3000` (tokens are resolved automatically from `~/.aether-mirror/mcp-<deviceId>.token`).
+- **Streamable HTTP clients**: Point to `https://127.0.0.1:3000/mcp` with header `Authorization: Bearer <copied-device-token>`. If the client does not use the OS trust store, point `NODE_EXTRA_CA_CERTS` (or `AETHER_CERT`) to `~/.aether-mirror/localhost.pem`.
+
+### Step 3: Verify & Reload Your AI Client
+1. Ensure your JSON config (`~/.gemini/config/mcp_config.json`, `claude_desktop_config.json`, etc.) has **valid JSON syntax with no trailing commas**.
+2. Reload or restart your AI client so it spawns `dist/mcp-bridge.js`.
+3. Optional quick CLI health check (with Aether Mirror running and unlocked):
+   ```bash
+   printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"check","version":"1.0"}}}\n{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_devices","arguments":{}}}\n' | node /path/to/Android_Scrcpy/dist/mcp-bridge.js
+   ```
+
+### Available MCP Tools & Resources
+- **Dynamic Automation**: `list_devices`, `get_capabilities`, `get_context`, `dump_ui_tree`, `screenshot`, `adb_run`, `tap`, `swipe`, `press_key`, `input_text`, `launch_app`, `tap_element`, `wait_for_element`, `create_macro_workflow`, `start_dynamic_session`.
+- **Rooted Inspection (Allowlist Required)**: `list_packages`, `inspect_app_data`, `get_app_monitor`.
+- **Monitoring Resources**: `android://devices`, `android://{deviceId}/health`, `android://{deviceId}/logcat`, `android://{deviceId}/app/{pkg}/monitor`.
 
 Run `python3 test_suite.py` after installing dependencies to include the TypeScript regression tests. The default suite does not operate connected phones.
 

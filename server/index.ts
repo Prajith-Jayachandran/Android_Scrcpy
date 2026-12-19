@@ -6,6 +6,7 @@ import next from 'next';
 import { WebSocket } from 'ws';
 import net from 'net';
 import { AdbManager } from './adb';
+import type { McpBridgeHooks } from './mcp';
 
 const dev = process.env.NODE_ENV !== 'production';
 const app = next({ dev });
@@ -30,23 +31,41 @@ export interface StreamSession {
 }
 
 app.prepare().then(() => {
-  const {server,wss,access} = gateway(PORT, dev, adb, handle);
+  let pushToActiveDashboard: ((payload: object) => void) | null = null;
+  let activeSessionsRef: Map<string, StreamSession> | null = null;
+  const mcpHooks: McpBridgeHooks = {
+    pushToDashboard: (payload) => pushToActiveDashboard?.(payload),
+    getActiveControl: (deviceId) => {
+      const s = activeSessionsRef?.get(deviceId);
+      if (!s?.control?.writable || !s.videoSize) return null;
+      return { socket: s.control, width: s.videoSize.width, height: s.videoSize.height };
+    },
+  };
+  const {server,wss,access} = gateway(PORT, dev, adb, handle, mcpHooks);
   wss.on('connection', (ws: Client) => {
     const auth = ws.access;
-    const dimmed = new Set<string>();
     const pending = new Set<string>();
     const activeSessions = new Map<string, StreamSession>();
+    activeSessionsRef = activeSessions;
     const active = () => ws.readyState === WebSocket.OPEN && auth.valid();
+    pushToActiveDashboard = (payload) => {
+      if (active()) ws.send(JSON.stringify(payload));
+    };
     let generation = 0;
     let closed = false;
     const lock = () => {
       if (closed) return;
       closed = true;
+      pushToActiveDashboard = null;
+      if (activeSessionsRef === activeSessions) activeSessionsRef = null;
       access.audit('locked');
       auth.revoke();
+      access.clearMcpTokenFiles();
       generation++;
-      for (const id of activeSessions.keys()) void stopSession(id);
-      for (const id of dimmed) void adb.setPrivacyMode(id,false);
+      for (const id of activeSessions.keys()) {
+        adb.stopLogcatCollector(id);
+        void stopSession(id);
+      }
       if (ws.readyState === WebSocket.OPEN) ws.terminate();
     };
     const timer = setInterval(() => { if (!auth.valid()) lock(); },1000);
@@ -101,7 +120,7 @@ app.prepare().then(() => {
     }
 
     function end(deviceId:string) {
-      if (dimmed.delete(deviceId)) void adb.setPrivacyMode(deviceId,false);
+      adb.stopLogcatCollector(deviceId);
       pending.delete(deviceId);
       auth.devices.delete(deviceId);
       void stopSession(deviceId);
@@ -119,6 +138,23 @@ app.prepare().then(() => {
         switch (msg.type) {
           case 'get-devices': {
             const devices = await adb.getDevices();
+            for (const d of devices) {
+              if (d.status === 'device') {
+                if (d.rooted === undefined) {
+                  const root = await adb.checkRoot(d.id).catch(() => ({ rooted: false, method: 'none' as const }));
+                  d.rooted = root.rooted;
+                  d.rootMethod = root.method;
+                }
+                if (active()) {
+                  try {
+                    const issued = auth.issueMcpToken(d.id, false);
+                    access.writeMcpTokenFile(issued.deviceId, issued.token);
+                  } catch {
+                    // Ignore if session not yet paired
+                  }
+                }
+              }
+            }
             for (const id of auth.devices) {
               if (!devices.some(d => d.id === id && d.status === 'device')) end(id);
             }
@@ -198,23 +234,22 @@ app.prepare().then(() => {
             break;
           }
 
-          // Feature #10: Privacy Mode
-          case 'set-privacy-mode': {
-            if (msg.deviceId) {
-              const success = await adb.setPrivacyMode(msg.deviceId, !!msg.enabled);
-              if (success && msg.enabled) {
-                if (!active() || !auth.devices.has(msg.deviceId)) {
-                  await adb.setPrivacyMode(msg.deviceId,false);
-                  return;
-                }
-                dimmed.add(msg.deviceId);
-              } else if (success) dimmed.delete(msg.deviceId);
-              ws.send(JSON.stringify({
-                type: 'privacy-mode-status',
-                deviceId: msg.deviceId,
-                enabled: !!msg.enabled,
-                success
-              }));
+          case 'set-root-allowlist': {
+            if (msg.deviceId && Array.isArray(msg.packages)) {
+              const packages = adb.setRootAllowlist(msg.deviceId, msg.packages);
+              ws.send(JSON.stringify({ type: 'root-allowlist-updated', deviceId: msg.deviceId, packages }));
+            }
+            break;
+          }
+
+          case 'adb-action': {
+            if (msg.deviceId && typeof msg.adbNamespace === 'string' && Array.isArray(msg.adbArgs)) {
+              try {
+                const output = await adb.runDynamicAdb(msg.deviceId, msg.adbNamespace, msg.adbArgs);
+                ws.send(JSON.stringify({ type: 'input-result', requestId: msg.requestId, deviceId: msg.deviceId, action: 'adb_action', output }));
+              } catch (err) {
+                ws.send(JSON.stringify({ type: 'input-result', requestId: msg.requestId, deviceId: msg.deviceId, action: 'adb_action', error: (err as Error).message }));
+              }
             }
             break;
           }

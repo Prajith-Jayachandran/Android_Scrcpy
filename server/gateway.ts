@@ -7,6 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { AdbManager } from './adb';
 import { Access, DashboardSession, localRequest, tlsOptions } from './security';
+import { handleMcpHttpRequest, type McpBridgeHooks } from './mcp';
 
 function json(res: ServerResponse, code: number, value: object) {
   res.writeHead(code, {'Content-Type':'application/json','Cache-Control':'no-store'});
@@ -71,7 +72,8 @@ for (const variant of ['', '-simd','-relaxedsimd']) {
 export interface Client extends WebSocket { access: DashboardSession }
 
 export function gateway(port: number, dev: boolean, adb: AdbManager,
-  handle: (req:IncomingMessage,res:ServerResponse) => Promise<unknown>) {
+  handle: (req:IncomingMessage,res:ServerResponse) => Promise<unknown>,
+  mcpHooks?: McpBridgeHooks) {
   const tls = tlsOptions();
   const scripts = dev ? "'unsafe-inline' 'unsafe-eval'" : [
     "'wasm-unsafe-eval'",
@@ -89,12 +91,37 @@ export function gateway(port: number, dev: boolean, adb: AdbManager,
     res.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'; img-src 'self' data: blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' wss://" + host + "; script-src 'self' " + scripts);
     const url = req.url || '';
     const post = req.method === 'POST';
+    const isMcp = url === '/mcp' || url.startsWith('/mcp?');
+    if (isMcp) {
+      if (!localRequest(req, host, false)) return json(res, 403, {});
+      const session = access.current;
+      const mcpAuth = session?.authorizeMcp(req.headers.authorization);
+      if (!mcpAuth?.ok || !mcpAuth.deviceId) return json(res, 401, { error: 'Invalid or expired MCP token' });
+      try {
+        const body = post ? JSON.parse((await read(req, 1024 * 1024)).toString('utf8')) : undefined;
+        await handleMcpHttpRequest(req, res, { adb, access, hooks: mcpHooks, boundDeviceId: mcpAuth.deviceId }, body);
+      } catch {
+        if (!res.headersSent) json(res, 400, { error: 'Invalid MCP request' });
+        else res.destroy();
+      }
+      return;
+    }
     if (!localRequest(req,host,post)) return json(res,403,{});
     try {
       if (post && url === '/secure/unlock' && req.headers['content-type'] === 'application/json') {
         const {username, password} = JSON.parse((await read(req,4096)).toString());
         const result = await access.unlock(username,password);
         return json(res,result ? 200 : 401,result || {});
+      }
+      if (post && url === '/secure/mcp-token' && req.headers['content-type'] === 'application/json') {
+        const session = access.current;
+        if (!session?.authorized(req.headers.authorization)) return json(res, 403, {});
+        const { deviceId, reset } = JSON.parse((await read(req, 2048)).toString());
+        if (typeof deviceId !== 'string' || !deviceId) return json(res, 400, { error: 'deviceId required' });
+        const issued = reset ? session.resetMcpToken(deviceId) : session.issueMcpToken(deviceId);
+        access.writeMcpTokenFile(issued.deviceId, issued.token);
+        if (reset) access.audit('mcp-token-reset');
+        return json(res, 200, issued);
       }
       if (post && url === '/api/upload') {
         const session = access.current;

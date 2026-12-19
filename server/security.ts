@@ -7,6 +7,7 @@ import type { IncomingMessage } from 'node:http';
 
 export const profile = process.env.AETHER_PROFILE || path.join(os.homedir(), '.aether-mirror');
 export const IDLE = 15 * 60_000;
+export const MCP_TOKEN_TTL = 10 * 60_000;
 const ABSOLUTE = 8 * 60 * 60_000;
 const token = () => randomBytes(32).toString('base64url');
 const derive = (root: Buffer, purpose: string) =>
@@ -49,6 +50,7 @@ export class DashboardSession {
   private readonly created = Date.now();
   private lastActivity = this.created;
   private revoked = false;
+  private readonly mcpTokens = new Map<string, { token: string; expiresAt: number }>();
   readonly devices = new Set<string>();
 
   constructor(private readonly vault: Buffer) {}
@@ -73,6 +75,39 @@ export class DashboardSession {
     return this.valid() && !this.ticket && !!header && equal(header, 'Bearer ' + this.bearer);
   }
 
+  /** Issues or rotates a per-device random MCP token with automatic TTL rotation. */
+  issueMcpToken(deviceId: string, forceRotate = false, now = Date.now()) {
+    if (!this.valid(now) || this.ticket || !deviceId || !/^[\w.-]{1,200}$/.test(deviceId)) {
+      throw Error('Invalid session or device');
+    }
+    const existing = this.mcpTokens.get(deviceId);
+    if (!forceRotate && existing && existing.expiresAt > now) {
+      return { deviceId, token: existing.token, expiresAt: existing.expiresAt };
+    }
+    const next = { token: token(), expiresAt: now + MCP_TOKEN_TTL };
+    this.mcpTokens.set(deviceId, next);
+    return { deviceId, ...next };
+  }
+
+  resetMcpToken(deviceId: string, now = Date.now()) {
+    this.mcpTokens.delete(deviceId);
+    return this.issueMcpToken(deviceId, true, now);
+  }
+
+  authorizeMcp(header?: string, now = Date.now()): { ok: boolean; deviceId?: string } {
+    if (!this.valid(now) || this.ticket || !header?.startsWith('Bearer ')) return { ok: false };
+    const provided = header.slice(7);
+    if (!provided) return { ok: false };
+    for (const [deviceId, entry] of this.mcpTokens.entries()) {
+      if (entry.expiresAt <= now) {
+        this.mcpTokens.delete(deviceId);
+        continue;
+      }
+      if (equal(provided, entry.token)) return { ok: true, deviceId };
+    }
+    return { ok: false };
+  }
+
   // Only signed user activity extends the idle timer. Polling and video cannot.
   command(raw: string) {
     if (!this.valid() || this.ticket) throw Error('Locked');
@@ -93,6 +128,7 @@ export class DashboardSession {
     this.commandKey.fill(0);
     this.vault.fill(0);
     this.devices.clear();
+    this.mcpTokens.clear();
   }
 }
 
@@ -110,6 +146,7 @@ export class Access {
       throw Error('Make the Aether profile private (chmod 700).');
     this.account = path.join(dir, 'account.json');
     this.setup = path.join(dir, 'pairing.txt');
+    this.clearMcpTokenFiles();
     // Remove the legacy pairing artifact after migration. New accounts use a
     // username/password bootstrap and never display a filesystem setup code.
     if (this.firstRun && fs.existsSync(this.setup)) fs.unlinkSync(this.setup);
@@ -117,7 +154,27 @@ export class Access {
 
   get firstRun() { return !fs.existsSync(this.account); }
 
-  audit(event: 'unlocked'|'denied'|'locked'|'paired'|'rejected'|'capture-on'|'capture-off'|'stream-start'|'stream-stop') {
+  writeMcpTokenFile(deviceId: string, mcpToken: string) {
+    if (!/^[\w.-]{1,200}$/.test(deviceId) || deviceId.includes('..')) {
+      throw Error('Invalid deviceId for MCP token file');
+    }
+    const file = path.join(this.dir, `mcp-${deviceId}.token`);
+    fs.writeFileSync(file, mcpToken, { mode: 0o600 });
+  }
+
+  clearMcpTokenFiles() {
+    try {
+      for (const entry of fs.readdirSync(this.dir)) {
+        if (/^mcp-[\w.-]+\.token$/.test(entry)) {
+          fs.rmSync(path.join(this.dir, entry), { force: true });
+        }
+      }
+    } catch {
+      // Ignore cleanup errors on shutdown
+    }
+  }
+
+  audit(event: 'unlocked'|'denied'|'locked'|'paired'|'rejected'|'capture-on'|'capture-off'|'stream-start'|'stream-stop'|'mcp-call'|'mcp-token-reset'|'root-inspect'|'privacy-on'|'privacy-off') {
     try {
       const file = path.join(this.dir, 'events.log');
       if (fs.existsSync(file) && fs.statSync(file).size > 512_000) fs.renameSync(file, file + '.1');
@@ -143,6 +200,7 @@ export class Access {
         } else if (typeof record.username !== 'string' || typeof record.passwordHash !== 'string' ||
                    !equal(record.username,username) || !equal(record.passwordHash,passwordHash) || !equal(record.verifier,verifier)) return;
         this.current?.revoke();
+        this.clearMcpTokenFiles();
         this.current = new DashboardSession(derive(root,'vault'));
         this.failures = 0;
         this.audit('unlocked');

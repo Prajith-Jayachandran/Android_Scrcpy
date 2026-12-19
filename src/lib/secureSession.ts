@@ -84,6 +84,21 @@ export function forget() {
   current = undefined;
 }
 
+export async function fetchMcpToken(deviceId: string, reset = false): Promise<{ deviceId: string; token: string; expiresAt: number }> {
+  if (!current) throw Error('Workspace locked');
+  const res = await fetch('/secure/mcp-token', {
+    method: 'POST',
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ' + current.bearer,
+    },
+    body: JSON.stringify({ deviceId, reset }),
+  });
+  if (!res.ok) throw Error('Unable to issue MCP token');
+  return res.json();
+}
+
 export async function unlock(username:string,password:string) {
   if (location.protocol !== 'https:') throw Error('Secure connection required');
   const response = await fetch('/secure/unlock',{method:'POST',cache:'no-store',

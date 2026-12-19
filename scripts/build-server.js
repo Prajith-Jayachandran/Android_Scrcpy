@@ -28,7 +28,19 @@ async function build() {
     minify: true,
     sourcemap: false,
     legalComments: 'none',
-    external: ['next', 'ws', 'bytenode', '@node-rs/argon2'],
+    external: ['next', 'ws', 'bytenode', '@node-rs/argon2', '@modelcontextprotocol/sdk', 'zod'],
+  });
+
+  // Bundle stdio MCP bridge for CLI agents (Codex)
+  await esbuild.build({
+    entryPoints: [path.join(rootDir, 'server', 'mcp-bridge.ts')],
+    bundle: true,
+    platform: 'node',
+    target: 'node20',
+    outfile: path.join(distDir, 'mcp-bridge.js'),
+    minify: true,
+    sourcemap: false,
+    legalComments: 'none',
   });
 
   console.log('✔ [1/3] Backend JavaScript bundled & minified.');

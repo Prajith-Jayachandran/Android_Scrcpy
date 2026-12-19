@@ -1,6 +1,6 @@
 import { execFile, spawn, ChildProcess } from 'child_process';
 import { contextFrom, displaySize, guard, inputArgs, Size } from '../src/lib/input';
-import type { MacroStep } from '../src/lib/types';
+import type { AdbNamespace, MacroStep } from '../src/lib/types';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
@@ -10,7 +10,26 @@ export interface DeviceInfo {
   status: 'device' | 'unauthorized' | 'offline' | 'unknown';
   model?: string;
   product?: string;
+  rooted?: boolean;
+  rootMethod?: 'magisk' | 'kernelsu' | 'su' | 'none';
 }
+
+export interface UiNode {
+  resourceId: string;
+  text: string;
+  contentDesc: string;
+  className: string;
+  bounds: [number, number, number, number];
+  center: { x: number; y: number };
+  clickable: boolean;
+  enabled: boolean;
+}
+
+const PACKAGE_RE = /^[a-zA-Z][a-zA-Z0-9_.]*$/;
+const ALLOWED_ADB_NAMESPACES = new Set<AdbNamespace>([
+  'am', 'pm', 'input', 'settings', 'dumpsys', 'cmd', 'wm', 'logcat', 'monkey', 'su',
+]);
+const SHELL_META_RE = /[;&|`$<>\\]/;
 
 export class AdbManager {
   private adbPath: string;
@@ -64,7 +83,7 @@ export class AdbManager {
     finally { if (this.queues.get(id) === next) this.queues.delete(id); }
   }
 
-  private shell(id: string, ...args: string[]): Promise<string> {
+  public shell(id: string, ...args: string[]): Promise<string> {
     return new Promise((resolve, reject) => {
       execFile(this.adbPath, ['-s', id, 'shell', ...args], { timeout: 8000 }, (err, stdout, stderr) => {
         const output = stdout + stderr;
@@ -131,11 +150,13 @@ export class AdbManager {
             const modelMatch = line.match(/model:([^\s]+)/);
             const productMatch = line.match(/product:([^\s]+)/);
 
+            const cachedRoot = this.rootCache.get(id);
             devices.push({
               id,
               status,
               model: modelMatch ? modelMatch[1] : undefined,
-              product: productMatch ? productMatch[1] : undefined
+              product: productMatch ? productMatch[1] : undefined,
+              ...(cachedRoot ? { rooted: cachedRoot.rooted, rootMethod: cachedRoot.method } : {}),
             });
           }
         }
@@ -181,7 +202,12 @@ export class AdbManager {
     });
   }
 
-  public spawnServer(deviceId: string, scid: string, nativeTouch = false, audio = false): ChildProcess {
+  public spawnServer(
+    deviceId: string,
+    scid: string,
+    nativeTouch = false,
+    audio = false
+  ): ChildProcess {
     const args = [
       '-s', deviceId,
       'shell',
@@ -206,58 +232,6 @@ export class AdbManager {
     ];
 
     return spawn(this.adbPath, args, {stdio:'ignore'});
-  }
-
-  // --------------------------------------------------------------------------
-  // Feature #10: Quick-Draw Privacy Mode (Remote Screen Blackout)
-  // --------------------------------------------------------------------------
-  private savedBrightness: Map<string, { brightness: string; mode: string }> = new Map();
-
-  public async setPrivacyMode(deviceId: string, enabled: boolean): Promise<boolean> {
-    return new Promise((resolve) => {
-      if (enabled) {
-        // Save current brightness and mode before zeroing out
-        execFile(
-          this.adbPath,
-          ['-s', deviceId, 'shell', 'settings get system screen_brightness; settings get system screen_brightness_mode'],
-          (err, stdout) => {
-            if (!err && stdout) {
-              const lines = stdout.trim().split(/\r?\n/);
-              this.savedBrightness.set(deviceId, {
-                brightness: lines[0] || '1024',
-                mode: lines[1] || '0'
-              });
-            } else {
-              this.savedBrightness.set(deviceId, { brightness: '1024', mode: '0' });
-            }
-
-            // Dim screen completely to 0 (pitch black on OLEDs)
-            execFile(
-              this.adbPath,
-              ['-s', deviceId, 'shell', 'settings put system screen_brightness_mode 0; settings put system screen_brightness 0'],
-              (err2) => {
-                resolve(!err2);
-              }
-            );
-          }
-        );
-      } else {
-        // Restore previous brightness
-        const saved = this.savedBrightness.get(deviceId) || { brightness: '1024', mode: '0' };
-        execFile(
-          this.adbPath,
-          [
-            '-s',
-            deviceId,
-            'shell',
-            `settings put system screen_brightness_mode ${saved.mode}; settings put system screen_brightness ${saved.brightness}; input keyevent 224`
-          ],
-          (err) => {
-            resolve(!err);
-          }
-        );
-      }
-    });
   }
 
   // --------------------------------------------------------------------------
@@ -598,5 +572,260 @@ export class AdbManager {
         resolve(!err);
       });
     });
+  }
+
+  // --------------------------------------------------------------------------
+  // Root Detection, Per-Package Allowlist & Deep App Monitoring
+  // --------------------------------------------------------------------------
+  private rootCache = new Map<string, { rooted: boolean; method: 'magisk' | 'kernelsu' | 'su' | 'none'; checkedAt: number }>();
+  private rootAllowlist = new Map<string, Set<string>>();
+  private logcatProcs = new Map<string, ChildProcess>();
+  private logcatBuffers = new Map<string, string[]>();
+
+  public validatePackage(pkg: string): string {
+    if (typeof pkg !== 'string' || !PACKAGE_RE.test(pkg) || pkg.length > 160) {
+      throw Error('Invalid Android package name');
+    }
+    return pkg;
+  }
+
+  public sanitizeSubPath(subPath = ''): string {
+    if (typeof subPath !== 'string') throw Error('Invalid subpath');
+    const clean = subPath.replace(/^\/+/, '').trim();
+    if (!clean) return '';
+    if (clean.includes('..') || SHELL_META_RE.test(clean) || !/^[\w./-]+$/.test(clean)) {
+      throw Error('Invalid or unsafe subpath');
+    }
+    return clean;
+  }
+
+  public getRootAllowlist(deviceId: string): string[] {
+    return [...(this.rootAllowlist.get(deviceId) || [])];
+  }
+
+  public setRootAllowlist(deviceId: string, packages: string[]): string[] {
+    const valid = new Set<string>();
+    for (const pkg of packages) valid.add(this.validatePackage(pkg));
+    this.rootAllowlist.set(deviceId, valid);
+    return [...valid];
+  }
+
+  public isPackageAllowed(deviceId: string, pkg: string): boolean {
+    this.validatePackage(pkg);
+    return this.rootAllowlist.get(deviceId)?.has(pkg) ?? false;
+  }
+
+  public getCachedRootStatus(deviceId: string) {
+    return this.rootCache.get(deviceId);
+  }
+
+  public async checkRoot(deviceId: string, forceRefresh = false): Promise<{ rooted: boolean; method: 'magisk' | 'kernelsu' | 'su' | 'none' }> {
+    const cached = this.rootCache.get(deviceId);
+    if (!forceRefresh && cached && Date.now() - cached.checkedAt < 5 * 60_000) {
+      return { rooted: cached.rooted, method: cached.method };
+    }
+    const probe = await new Promise<{ rooted: boolean; method: 'magisk' | 'kernelsu' | 'su' | 'none' }>((resolve) => {
+      execFile(
+        this.adbPath,
+        ['-s', deviceId, 'shell', 'su -c id 2>/dev/null; magisk -v 2>/dev/null || true; ls /data/adb/ksud 2>/dev/null || true'],
+        { timeout: 5000 },
+        (err, stdout = '') => {
+          const rooted = !err && /uid=0\(root\)/.test(stdout);
+          let method: 'magisk' | 'kernelsu' | 'su' | 'none' = 'none';
+          if (rooted) {
+            if (/magisk/i.test(stdout)) method = 'magisk';
+            else if (/ksud/i.test(stdout)) method = 'kernelsu';
+            else method = 'su';
+          }
+          resolve({ rooted, method });
+        }
+      );
+    });
+    this.rootCache.set(deviceId, { ...probe, checkedAt: Date.now() });
+    return probe;
+  }
+
+  public async getCapabilities(deviceId: string) {
+    const [root, sdkOut, ctx] = await Promise.all([
+      this.checkRoot(deviceId),
+      this.shell(deviceId, 'getprop', 'ro.build.version.sdk').catch(() => ''),
+      this.context(deviceId).catch(() => null),
+    ]);
+    return {
+      deviceId,
+      sdkVersion: Number.parseInt(sdkOut.trim(), 10) || null,
+      rooted: root.rooted,
+      rootMethod: root.method,
+      allowlistedPackages: this.getRootAllowlist(deviceId),
+      context: ctx,
+      namespaces: [...ALLOWED_ADB_NAMESPACES].filter(ns => ns !== 'su' || root.rooted),
+    };
+  }
+
+  public async runDynamicAdb(deviceId: string, namespace: AdbNamespace, args: string[]): Promise<string> {
+    if (!ALLOWED_ADB_NAMESPACES.has(namespace)) {
+      throw Error(`Disallowed ADB namespace: ${namespace}`);
+    }
+    if (!Array.isArray(args) || args.length > 32) {
+      throw Error('Invalid ADB arguments');
+    }
+    for (const arg of args) {
+      if (typeof arg !== 'string' || arg.length > 512 || SHELL_META_RE.test(arg)) {
+        throw Error('Unsafe argument rejected');
+      }
+    }
+    if (namespace === 'su') {
+      const root = await this.checkRoot(deviceId);
+      if (!root.rooted) throw Error('Device is not rooted');
+      const joined = args.join(' ');
+      const dataMatch = joined.match(/\/data\/(?:data|user\/\d+)\/([a-zA-Z][a-zA-Z0-9_.]*)/);
+      if (dataMatch && !this.isPackageAllowed(deviceId, dataMatch[1])) {
+        throw Error(`Package ${dataMatch[1]} is not in the root allowlist`);
+      }
+    }
+    return this.shell(deviceId, namespace, ...args);
+  }
+
+  public async dumpUiTree(deviceId: string): Promise<UiNode[]> {
+    const raw = await new Promise<string>((resolve, reject) => {
+      execFile(
+        this.adbPath,
+        ['-s', deviceId, 'shell', 'uiautomator dump /data/local/tmp/aether_ui.xml >/dev/null 2>&1 && cat /data/local/tmp/aether_ui.xml; rm -f /data/local/tmp/aether_ui.xml'],
+        { timeout: 12000, maxBuffer: 4 * 1024 * 1024 },
+        (err, stdout) => {
+          if (err && !stdout) return reject(err);
+          resolve(stdout || '');
+        }
+      );
+    });
+    const nodes: UiNode[] = [];
+    const nodeRe = /<node\b([^>]+?)\/?>/g;
+    let match: RegExpExecArray | null;
+    while ((match = nodeRe.exec(raw)) !== null) {
+      const attrs = match[1];
+      const attr = (name: string) => {
+        const m = attrs.match(new RegExp(`\\b${name}="([^"]*)"`));
+        return m ? m[1] : '';
+      };
+      const boundsMatch = attr('bounds').match(/\[(\d+),(\d+)\]\[(\d+),(\d+)\]/);
+      if (!boundsMatch) continue;
+      const b: [number, number, number, number] = [
+        Number(boundsMatch[1]),
+        Number(boundsMatch[2]),
+        Number(boundsMatch[3]),
+        Number(boundsMatch[4]),
+      ];
+      nodes.push({
+        resourceId: attr('resource-id'),
+        text: attr('text'),
+        contentDesc: attr('content-desc'),
+        className: attr('class'),
+        bounds: b,
+        center: { x: Math.round((b[0] + b[2]) / 2), y: Math.round((b[1] + b[3]) / 2) },
+        clickable: attr('clickable') === 'true',
+        enabled: attr('enabled') !== 'false',
+      });
+    }
+    return nodes;
+  }
+
+  public async captureScreenshot(deviceId: string): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      execFile(
+        this.adbPath,
+        ['-s', deviceId, 'exec-out', 'screencap', '-p'],
+        { encoding: 'buffer', timeout: 8000, maxBuffer: 16 * 1024 * 1024 },
+        (err, stdout) => {
+          if (err || !stdout?.length) return reject(err || Error('Screenshot failed'));
+          resolve(stdout);
+        }
+      );
+    });
+  }
+
+  public async listPackages(deviceId: string, thirdPartyOnly = true): Promise<string[]> {
+    const args = ['list', 'packages'];
+    if (thirdPartyOnly) args.push('-3');
+    const out = await this.shell(deviceId, 'pm', ...args);
+    return out
+      .split(/\r?\n/)
+      .map(l => l.replace(/^package:/, '').trim())
+      .filter(Boolean);
+  }
+
+  public async inspectAppData(deviceId: string, pkg: string, subPath = ''): Promise<{ path: string; entries?: string[]; content?: string }> {
+    const safePkg = this.validatePackage(pkg);
+    const safeSub = this.sanitizeSubPath(subPath);
+    const root = await this.checkRoot(deviceId);
+    if (!root.rooted) throw Error('Root access required to inspect /data/data');
+    if (!this.isPackageAllowed(deviceId, safePkg)) {
+      throw Error(`Package ${safePkg} is not allowlisted for root inspection`);
+    }
+    const target = `/data/data/${safePkg}${safeSub ? '/' + safeSub : ''}`;
+    const check = await this.shell(deviceId, 'su', '-c', `if [ -d "${target}" ]; then ls -la "${target}"; elif [ -f "${target}" ]; then head -c 65536 "${target}"; else echo "__MISSING__"; fi`);
+    if (check.trim() === '__MISSING__') throw Error(`Path not found: ${target}`);
+    if (check.startsWith('total ') || /\ndrwx|\n-rw/.test(check)) {
+      return { path: target, entries: check.split(/\r?\n/).filter(Boolean) };
+    }
+    return { path: target, content: check };
+  }
+
+  public async getAppMonitorSnapshot(deviceId: string, pkg: string) {
+    const safePkg = this.validatePackage(pkg);
+    const root = await this.checkRoot(deviceId);
+    if (!root.rooted) throw Error('Root access required for deep app monitoring');
+    if (!this.isPackageAllowed(deviceId, safePkg)) {
+      throw Error(`Package ${safePkg} is not allowlisted for root monitoring`);
+    }
+    const pidOut = await this.shell(deviceId, 'pidof', safePkg).catch(() => '');
+    const pid = pidOut.trim().split(/\s+/)[0] || '';
+    const meminfo = await this.shell(deviceId, 'dumpsys', 'meminfo', safePkg).catch(() => '');
+    let netTcp = '';
+    let logs = '';
+    if (pid && /^\d+$/.test(pid)) {
+      netTcp = await this.shell(deviceId, 'su', '-c', `cat /proc/${pid}/net/tcp /proc/${pid}/net/tcp6 2>/dev/null | head -n 40`).catch(() => '');
+      logs = await this.shell(deviceId, 'logcat', '-d', '-t', '40', `--pid=${pid}`).catch(() => '');
+    }
+    return {
+      packageName: safePkg,
+      pid: pid || null,
+      meminfo: meminfo.slice(0, 8192),
+      netTcp,
+      recentLogs: logs.split(/\r?\n/).filter(Boolean),
+    };
+  }
+
+  public startLogcatCollector(deviceId: string) {
+    if (this.logcatProcs.has(deviceId)) return;
+    const buffer: string[] = [];
+    this.logcatBuffers.set(deviceId, buffer);
+    const proc = spawn(this.adbPath, ['-s', deviceId, 'logcat', '-v', 'time', '-T', '50'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    this.logcatProcs.set(deviceId, proc);
+    let partial = '';
+    proc.stdout?.on('data', (chunk: Buffer) => {
+      partial += chunk.toString('utf8');
+      const lines = partial.split(/\r?\n/);
+      partial = lines.pop() || '';
+      for (const line of lines) {
+        if (!line) continue;
+        buffer.push(line);
+        if (buffer.length > 500) buffer.shift();
+      }
+    });
+    proc.once('exit', () => {
+      this.logcatProcs.delete(deviceId);
+    });
+  }
+
+  public stopLogcatCollector(deviceId: string) {
+    const proc = this.logcatProcs.get(deviceId);
+    if (proc && !proc.killed) proc.kill();
+    this.logcatProcs.delete(deviceId);
+  }
+
+  public getLogcatBuffer(deviceId: string, filter?: string, limit = 100): string[] {
+    const buf = this.logcatBuffers.get(deviceId) || [];
+    const filtered = filter ? buf.filter(l => l.toLowerCase().includes(filter.toLowerCase())) : buf;
+    return filtered.slice(-Math.max(1, Math.min(500, limit)));
   }
 }

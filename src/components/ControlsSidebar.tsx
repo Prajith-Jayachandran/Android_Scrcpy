@@ -28,13 +28,11 @@ import { HardwareMockState } from '@/lib/types';
 interface ControlsSidebarProps {
   isStreaming: boolean;
   isGameActive?: boolean;
-  privacyMode?: boolean;
   hardwareMockState?: HardwareMockState;
   onSendKey: (keyCode: number) => void;
   onSendText: (text: string) => void;
   onClipboardPaste?: (text: string) => void;
   onToggleGamepad?: () => void;
-  onTogglePrivacy?: () => void;
   onSetBatteryMock?: (level: number, unplug: boolean) => void;
   onResetBatteryMock?: () => void;
   onSetAirplaneMode?: (enabled: boolean) => void;
@@ -43,13 +41,11 @@ interface ControlsSidebarProps {
 export const ControlsSidebar: React.FC<ControlsSidebarProps> = ({
   isStreaming,
   isGameActive = false,
-  privacyMode = false,
   hardwareMockState,
   onSendKey,
   onSendText,
   onClipboardPaste,
   onToggleGamepad,
-  onTogglePrivacy,
   onSetBatteryMock,
   onResetBatteryMock,
   onSetAirplaneMode,
@@ -322,8 +318,8 @@ export const ControlsSidebar: React.FC<ControlsSidebarProps> = ({
         )}
       </div>
 
-      {/* Quick Utilities: Gamepad HUD, Privacy Mode, Snapshot */}
-      <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800/80">
+      {/* Quick Utilities: Gamepad HUD, Snapshot */}
+      <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800/80">
         {/* Toggle Gamepad HUD */}
         <button
           onClick={onToggleGamepad}
@@ -337,25 +333,6 @@ export const ControlsSidebar: React.FC<ControlsSidebarProps> = ({
         >
           <Gamepad2 className="w-4 h-4 text-emerald-400" />
           <span className="font-semibold text-[10px]">Gamepad</span>
-        </button>
-
-        {/* Feature #10: Privacy Mode */}
-        <button
-          onClick={onTogglePrivacy}
-          disabled={!isStreaming}
-          className={`btn-3d-hardware flex flex-col items-center justify-center gap-1 p-2 rounded-xl text-xs transition-all disabled:opacity-40 ${
-            privacyMode
-              ? 'bg-purple-500/25 text-purple-200 border border-purple-400/60 shadow-[0_0_15px_rgba(168,85,247,0.3)]'
-              : 'text-slate-300 hover:text-purple-300'
-          }`}
-          title="Dim the phone display while mirroring"
-        >
-          {privacyMode ? (
-            <EyeOff className="w-4 h-4 text-purple-400" />
-          ) : (
-            <Eye className="w-4 h-4 text-purple-400" />
-          )}
-          <span className="font-semibold text-[10px]">Dim phone</span>
         </button>
 
         {/* Snapshot */}

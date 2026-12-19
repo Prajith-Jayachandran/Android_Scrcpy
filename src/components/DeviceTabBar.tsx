@@ -22,7 +22,6 @@ interface DeviceTabBarProps {
   activeDeviceId: string;
   streamingDeviceIds: Set<string>;
   syncAll: boolean;
-  privacyMode: boolean;
   viewMode: 'tabs' | 'split';
   isAudioToPc?: boolean;
   audioLevel?: number;
@@ -32,7 +31,6 @@ interface DeviceTabBarProps {
   qualityTier?: string;
   onSelectTab: (deviceId: string) => void;
   onToggleSync: () => void;
-  onTogglePrivacy: () => void;
   onToggleViewMode: () => void;
   onToggleAudio?: () => void;
   onOpenPip?: () => void;
@@ -43,7 +41,6 @@ export const DeviceTabBar: React.FC<DeviceTabBarProps> = ({
   activeDeviceId,
   streamingDeviceIds,
   syncAll,
-  privacyMode,
   viewMode,
   isAudioToPc = false,
   audioLevel = 0,
@@ -53,7 +50,6 @@ export const DeviceTabBar: React.FC<DeviceTabBarProps> = ({
   qualityTier,
   onSelectTab,
   onToggleSync,
-  onTogglePrivacy,
   onToggleViewMode,
   onToggleAudio,
   onOpenPip,
@@ -100,7 +96,6 @@ export const DeviceTabBar: React.FC<DeviceTabBarProps> = ({
   // Count active persistent background modes
   const activeFeaturesCount =
     (syncAll ? 1 : 0) +
-    (privacyMode ? 1 : 0) +
     (isAudioToPc ? 1 : 0) +
     (isPipActive ? 1 : 0) +
     (viewMode === 'split' ? 1 : 0);
@@ -448,43 +443,6 @@ export const DeviceTabBar: React.FC<DeviceTabBarProps> = ({
                   }`}
                 >
                   {syncAll ? 'ON' : 'OFF'}
-                </span>
-              </button>
-
-              {/* Feature 5: Dim phone Mode */}
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onTogglePrivacy();
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                  privacyMode
-                    ? 'bg-purple-500/25 text-purple-200 border border-purple-400/50 shadow-[0_0_15px_rgba(168,85,247,0.3)]'
-                    : 'bg-white/5 text-slate-300 hover:text-white border border-white/5 hover:bg-white/10'
-                }`}
-                title="Dim the phone display while mirroring"
-              >
-                <div className="flex items-center gap-2.5">
-                  {privacyMode ? (
-                    <EyeOff className="w-4 h-4 text-purple-300" />
-                  ) : (
-                    <Eye className="w-4 h-4 text-slate-400" />
-                  )}
-                  <div className="flex flex-col text-left">
-                    <span className="font-semibold text-white">Quick-Draw Privacy</span>
-                    <span className="text-[10px] text-slate-400">
-                      {privacyMode ? 'Minimum brightness' : 'Physical screen active'}
-                    </span>
-                  </div>
-                </div>
-
-                <span
-                  className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold ${
-                    privacyMode ? 'bg-purple-500/30 text-purple-200' : 'bg-slate-800 text-slate-400'
-                  }`}
-                >
-                  {privacyMode ? 'ON' : 'OFF'}
                 </span>
               </button>
             </div>

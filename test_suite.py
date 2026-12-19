@@ -126,7 +126,6 @@ class RepositorySmokeTests(unittest.TestCase):
     def test_advanced_protocol_commands_remain_wired(self) -> None:
         source = read_text("server/index.ts")
         for command in (
-            "set-privacy-mode",
             "cancel-input",
             "set-audio-stream",
             "set-battery-mock",

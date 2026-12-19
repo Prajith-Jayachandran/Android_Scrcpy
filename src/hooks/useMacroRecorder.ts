@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { MacroStep, MacroErrorPolicy, MacroCondition } from '@/lib/types';
+import { MacroStep, MacroErrorPolicy, MacroCondition, MacroWorkflow } from '@/lib/types';
 import { readPrivate, writePrivate } from '../lib/secureSession';
 import { bindLaunch, Context, Size, guard, normalize, pixel } from '@/lib/input';
 
@@ -33,6 +33,9 @@ export function useMacroRecorder({ deviceId, streams, size, syncAll, request, ca
   const [errorPolicy, setErrorPolicy] = useState<MacroErrorPolicy>('pause_prompt');
   const [failedStepId, setFailed] = useState<string | null>(null);
   const [lastErrorMessage, setError] = useState<string | null>(null);
+  const [aiCountdown, setAiCountdown] = useState<number | null>(null);
+  const [dynamicSessionGoal, setDynamicSessionGoal] = useState<string | null>(null);
+  const countdownTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastTime = useRef(0);
   const epoch = useRef(0);
   const run = useRef<AbortController | null>(null);
@@ -41,6 +44,11 @@ export function useMacroRecorder({ deviceId, streams, size, syncAll, request, ca
   const binding = JSON.stringify([deviceId, ready, targets]);
 
   const stopPlayback = useCallback(() => {
+    if (countdownTimer.current) {
+      clearInterval(countdownTimer.current);
+      countdownTimer.current = null;
+    }
+    setAiCountdown(null);
     if (run.current) {
       run.current.abort();
       run.current = null;
@@ -49,6 +57,15 @@ export function useMacroRecorder({ deviceId, streams, size, syncAll, request, ca
     setPlaying(false);
     setIndex(-1);
   }, [cancel]);
+
+  const cancelAiCountdown = useCallback(() => {
+    if (countdownTimer.current) {
+      clearInterval(countdownTimer.current);
+      countdownTimer.current = null;
+    }
+    setAiCountdown(null);
+    setDynamicSessionGoal(null);
+  }, []);
 
   useEffect(() => {
     setRecording(false);
@@ -175,7 +192,7 @@ export function useMacroRecorder({ deviceId, streams, size, syncAll, request, ca
       if (steps.some(s => s.deviceId && s.deviceId !== deviceId)) throw Error('Recording belongs to a different device');
       if (targets.length > 1 && steps.some(s => ['condition','visual_diff','wait_for_text'].includes(s.type)))
         throw Error('Screen verification requires single-device playback');
-      if (steps.some(s => ['tap','swipe','text','key'].includes(s.type) && !s.packageName))
+      if (steps.some(s => ['tap','swipe','text','key'].includes(s.type) && !s.packageName && !s.aiGenerated))
         throw Error('Legacy macro has no app identity. Export it and re-record before replay.');
       for (let loop = 0; loopCount === 0 || loop < loopCount; loop++, index = 0) {
         for (; index < steps.length; index++) {
@@ -185,6 +202,19 @@ export function useMacroRecorder({ deviceId, streams, size, syncAll, request, ca
           check();
           onLog('[Macro] Step ' + (index + 1) + ' ' + step.type + ' ' + (step.packageName || ''));
           if (step.type === 'delay') continue;
+          if (step.type === 'adb_action') {
+            await Promise.all(targets.map(id => request(id, {
+              type: 'adb-action',
+              adbNamespace: step.adbNamespace,
+              adbArgs: step.adbArgs,
+            })));
+            continue;
+          }
+          if (step.type === 'ai_goal') {
+            setDynamicSessionGoal(step.goal || 'Dynamic AI goal');
+            await context(deviceId);
+            continue;
+          }
           if (step.type === 'wait_for_text' || step.type === 'visual_diff' || step.type === 'condition') {
             await context(deviceId);
             if (step.type === 'condition' && step.condition) {
@@ -254,8 +284,62 @@ export function useMacroRecorder({ deviceId, streams, size, syncAll, request, ca
     } catch (error) { setError((error as Error).message); }
   }
 
+  function loadAiWorkflow(workflow: MacroWorkflow, autoQueue = true, countdownSeconds = 30) {
+    cancelAiCountdown();
+    save(workflow.steps);
+    setDynamicSessionGoal(`AI Workflow: ${workflow.name}`);
+    if (autoQueue && countdownSeconds > 0 && ready) {
+      setAiCountdown(countdownSeconds);
+      countdownTimer.current = setInterval(() => {
+        setAiCountdown((prev) => {
+          if (prev === null) return null;
+          if (prev <= 1) {
+            if (countdownTimer.current) {
+              clearInterval(countdownTimer.current);
+              countdownTimer.current = null;
+            }
+            void playWorkflow(false);
+            return null;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+    }
+  }
+
+  function proposeDynamicSession(goal: string, countdownSeconds = 30) {
+    cancelAiCountdown();
+    setDynamicSessionGoal(goal);
+    if (countdownSeconds > 0) {
+      setAiCountdown(countdownSeconds);
+      countdownTimer.current = setInterval(() => {
+        setAiCountdown((prev) => {
+          if (prev === null) return null;
+          if (prev <= 1) {
+            if (countdownTimer.current) {
+              clearInterval(countdownTimer.current);
+              countdownTimer.current = null;
+            }
+            return null;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+    }
+  }
+
+  function runAiWorkflowNow() {
+    if (countdownTimer.current) {
+      clearInterval(countdownTimer.current);
+      countdownTimer.current = null;
+    }
+    setAiCountdown(null);
+    if (list.current.length > 0) void playWorkflow(false);
+  }
+
   return { steps, pending, isRecording, isPlaying, currentStepIndex, speedMultiplier, loopCount,
     errorPolicy, failedStepId, lastErrorMessage, syncAllMacroDevices, setSyncAllMacroDevices,
+    aiCountdown, dynamicSessionGoal, loadAiWorkflow, proposeDynamicSession, cancelAiCountdown, runAiWorkflowNow,
     setErrorPolicy, setSpeedMultiplier, setLoopCount, startRecording, stopRecording,
     playWorkflow, stopPlayback, input, addConditionStep,
     addVisionTriggerStep: (targetText:string) => append({type:'wait_for_text', targetText}),

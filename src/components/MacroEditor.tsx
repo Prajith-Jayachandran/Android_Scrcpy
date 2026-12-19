@@ -57,8 +57,12 @@ interface MacroEditorProps {
   hasMultipleDevices?: boolean;
   syncAllMacroDevices?: boolean;
   isRecordingClip?: boolean;
-  onStartRecording: () => void;
-  onStopRecording: () => void;
+  onStartRecording?: () => void;
+  onStopRecording?: () => void;
+  aiCountdown?: number | null;
+  dynamicSessionGoal?: string | null;
+  onCancelAiCountdown?: () => void;
+  onRunAiWorkflowNow?: () => void;
   onPlay: () => void;
   onStopPlayback: () => void;
   onSetSpeed: (speed: number) => void;
@@ -93,6 +97,10 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
   isRecordingClip = false,
   onStartRecording,
   onStopRecording,
+  aiCountdown = null,
+  dynamicSessionGoal = null,
+  onCancelAiCountdown,
+  onRunAiWorkflowNow,
   onPlay,
   onStopPlayback,
   onSetSpeed,
@@ -219,28 +227,44 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
         </div>
       )}
 
-      {/* Primary Action Controls */}
-      <div className="grid grid-cols-2 gap-2">
-        {/* Record Button */}
-        {!isRecording ? (
-          <button
-            onClick={onStartRecording}
-            disabled={!ready || isPlaying}
-            className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/30 font-semibold text-xs transition-all disabled:opacity-40"
-          >
-            <Circle className="w-3.5 h-3.5 fill-red-400 text-red-400" />
-            <span>Record Macro</span>
-          </button>
-        ) : (
-          <button
-            onClick={onStopRecording}
-            className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-red-600 hover:bg-red-500 text-white font-semibold text-xs transition-all shadow-lg shadow-red-600/30 animate-pulse"
-          >
-            <Square className="w-3.5 h-3.5 fill-white text-white" />
-            <span>Stop Recording</span>
-          </button>
-        )}
+      {/* AI / MCP Dynamic Session & 30s Pre-Playback Countdown */}
+      {(aiCountdown !== null || dynamicSessionGoal) && (
+        <div className="rounded-xl border border-cyan-500/35 bg-cyan-950/30 p-3 text-xs text-cyan-100 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-cyan-300">
+              {aiCountdown !== null ? `AI / MCP Run in ${aiCountdown}s` : 'AI / MCP Dynamic Workflow'}
+            </span>
+            {aiCountdown !== null && (
+              <div className="flex items-center gap-1.5">
+                {onRunAiWorkflowNow && steps.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onRunAiWorkflowNow}
+                    className="px-2 py-0.5 rounded bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 hover:bg-emerald-500/40 text-[10px] font-semibold"
+                  >
+                    Run Now
+                  </button>
+                )}
+                {onCancelAiCountdown && (
+                  <button
+                    type="button"
+                    onClick={onCancelAiCountdown}
+                    className="px-2 py-0.5 rounded bg-rose-500/25 border border-rose-500/40 text-rose-200 hover:bg-rose-500/40 text-[10px] font-semibold"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          {dynamicSessionGoal && (
+            <p className="text-[11px] text-cyan-200/80 break-words">{dynamicSessionGoal}</p>
+          )}
+        </div>
+      )}
 
+      {/* Primary Action Controls (Manual Record Removed — AI/MCP Driven) */}
+      <div className="grid grid-cols-1 gap-2">
         {/* Play Button */}
         {!isPlaying ? (
           <button
@@ -249,7 +273,7 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
             className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-semibold text-xs transition-all disabled:opacity-40 shadow-md shadow-emerald-600/20"
           >
             <Play className="w-3.5 h-3.5 fill-white" />
-            <span>Replay ({steps.length})</span>
+            <span>Run AI Workflow ({steps.length})</span>
           </button>
         ) : (
           <button
@@ -257,7 +281,7 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
             className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs transition-all shadow-md shadow-amber-600/30"
           >
             <Square className="w-3.5 h-3.5 fill-white" />
-            <span>Abort Replay</span>
+            <span>Abort Execution</span>
           </button>
         )}
       </div>
@@ -345,7 +369,7 @@ export const MacroEditor: React.FC<MacroEditorProps> = ({
       <div className="max-h-36 overflow-y-auto space-y-1 pr-1 custom-scrollbar">
         {steps.length === 0 ? (
           <div className="py-4 text-center text-[11px] text-slate-500">
-            No actions recorded yet. Click <span className="text-red-400 font-semibold">Record Macro</span> or add a <span className="text-purple-400 font-semibold">Vision Guard</span>.
+            No workflow steps yet. Connect an AI client via <span className="text-cyan-400 font-semibold">MCP</span> or add a <span className="text-purple-400 font-semibold">Vision Guard</span>.
           </div>
         ) : (
           steps.map((step, idx) => {
