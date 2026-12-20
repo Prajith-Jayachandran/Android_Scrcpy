@@ -83,6 +83,18 @@ For optional native live gestures, stop the mirror, select **Native live touch**
 4. If paused, review the error and current screen before retrying. An input timeout may mean the command already ran. Keep the phone awake for long delays.
 5. Macro Sync All targets streaming phones. Vision and Diff checks and conditional branches require single-device playback.
 
+### 📶 Dual-Transport Mirroring (Wired USB + Wireless Wi-Fi / Hotspot)
+
+Aether Mirror supports **both** transports side-by-side. Immediately after signing in, a **Choose Connection Mode** popup lets you select your preferred mode, and you can switch anytime using the **Connection Mode** dropdown in the sidebar:
+- **Wired (USB):** Full ADB + `scrcpy-server.jar` pipeline with **Start Mirror / Stop Stream**, **Native live touch**, `adb_run`, root inspection, and APK/media sideloading.
+- **Wireless (Wi-Fi / Mobile Hotspot — No Developer Options Needed):** Uses the **Aether Companion** Android app (`android-companion/`) over TLS 1.3 (`port 3443`) with `MediaProjection` (full physical screen dimensions via `WindowMetrics`/`getRealMetrics`), `MediaCodec` H.264, `AudioPlaybackCapture`, and `AccessibilityService`—no USB cable or Wireless Debugging toggle required. Click **Pair QR**, scan the QR code, and grant screen capture; streaming starts automatically, and **Disconnect Phone** cleanly removes that device from the active list.
+
+#### Building & Installing the Android Companion APK
+> **Note:** The `android-companion/` Kotlin project is included as source (with the Aether Mirror launcher icon and dark glass UI) and can be compiled into an APK on your own machine with **Android Studio** or **Android SDK 34 + Gradle**:
+1. Open `/path/to/Android_Scrcpy/android-companion` in **Android Studio** (or run `gradle assembleRelease` / `assembleDebug` with `ANDROID_HOME` configured; release builds sign with `~/.aether-mirror/aether-companion-release.jks` when present).
+2. Install `app-release.apk` (or `app-debug.apk`) on your phone.
+3. On your phone, open **Aether Companion**, tap **Enable Touch Control (Accessibility)** once in Android Settings, then choose **Wireless (Wi-Fi)** in Aether Mirror, click **Pair QR**, and scan the QR code.
+
 ### 🛡️ Root Detection & App Data Allowlist
 
 - **Root Detection**: Connected USB devices automatically display a **Rooted** (`magisk` / `kernelsu` / `su`) or **Non-Rooted** badge.

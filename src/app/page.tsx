@@ -8,6 +8,7 @@ import { DiagnosticsPanel } from '@/components/DiagnosticsPanel';
 import { CursorTrail } from '@/components/CursorTrail';
 import { DeviceTabBar } from '@/components/DeviceTabBar';
 import { NewUsbDeviceModal } from '@/components/NewUsbDeviceModal';
+import { WifiPairingModal, type WifiPairingPayload } from '@/components/WifiPairingModal';
 import { MacroEditor } from '@/components/MacroEditor';
 import { useMultiWebCodecs } from '@/hooks/useMultiWebCodecs';
 import { useMacroRecorder } from '@/hooks/useMacroRecorder';
@@ -21,7 +22,7 @@ import { DeviceInfo, StreamMeta, HardwareMockState, MacroCondition } from '@/lib
 import { Context } from '@/lib/input';
 import { SecureGate } from '@/components/SecureGate';
 import { connect, Connection, fetchMcpToken } from '@/lib/secureSession';
-import { Cast, ShieldCheck, KeyRound, RotateCcw } from 'lucide-react';
+import { Cast, ShieldCheck, KeyRound, RotateCcw, Usb, Wifi } from 'lucide-react';
 
 export default function Home() {
   return <SecureGate>{(session,lock) => <Dashboard session={session} lock={lock}/>}</SecureGate>;
@@ -76,6 +77,10 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
 
   const [rootAllowlists, setRootAllowlists] = useState<Record<string, string[]>>({});
   const [mcpCopied, setMcpCopied] = useState(false);
+  const [wifiPairingOpen, setWifiPairingOpen] = useState(false);
+  const [wifiPairingInfo, setWifiPairingInfo] = useState<WifiPairingPayload | null>(null);
+  const [connectionMode, setConnectionMode] = useState<'wired' | 'wireless'>('wired');
+  const [showModePicker, setShowModePicker] = useState<boolean>(true);
 
   // Feature #3: Context-Aware Game Detection State
   const [isGameActive, setIsGameActive] = useState<boolean>(false);
@@ -447,14 +452,20 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
                   return d;
                 });
 
+              const existingIds = new Set(updated.map((d) => d.id));
+              const newWireless = incomingDevices.filter((d) => d.isWireless && !existingIds.has(d.id));
+              const merged = [...updated, ...newWireless];
+
               // If currently selected device was disconnected, switch to first remaining
               if (selectedDeviceIdRef.current && !incomingIds.has(selectedDeviceIdRef.current)) {
-                const fallback = updated[0];
+                const fallback = merged[0];
                 setSelectedDeviceId(fallback ? fallback.id : '');
                 addLog(`Device ${selectedDeviceIdRef.current} disconnected.`);
+              } else if (!selectedDeviceIdRef.current && newWireless.length > 0) {
+                setSelectedDeviceId(newWireless[0].id);
               }
 
-              return updated;
+              return merged;
             });
 
             // 2. Check for New Devices (Authorized OR Unauthorized)
@@ -480,7 +491,7 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
               // Prompt for any new device that hasn't been acknowledged (not in knownDeviceIdsRef)
               if (!newUsbModalOpenRef.current) {
                 const brandNewCandidate = incomingDevices.find(
-                  (d) => !knownDeviceIdsRef.current.has(d.id)
+                  (d) => !d.isWireless && !knownDeviceIdsRef.current.has(d.id)
                 );
 
                 if (brandNewCandidate) {
@@ -498,6 +509,12 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
           case 'meta': {
             const devId = msg.deviceId || selectedDeviceIdRef.current;
             if (devId) {
+              if (devId.startsWith('wifi-')) {
+                setDevices((prev) => prev.some((d) => d.id === devId) ? prev : [
+                  ...prev,
+                  { id: devId, status: 'device', model: 'Android Wi-Fi', product: 'Wi-Fi / Hotspot', isWireless: true },
+                ]);
+              }
               setDeviceMetas((prev) => ({
                 ...prev,
                 [devId]: {
@@ -545,6 +562,42 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
           case 'dynamic-session-proposed': {
             if (msg.goal && (!msg.deviceId || msg.deviceId === selectedDeviceIdRef.current)) {
               macroRecorderRef.current?.proposeDynamicSession(msg.goal, msg.countdownSeconds ?? 30);
+            }
+            break;
+          }
+
+          case 'wifi-pairing-info': {
+            setWifiPairingInfo({
+              ips: msg.ips || [],
+              port: msg.port || 3443,
+              pairingToken: msg.pairingToken || '',
+              certFingerprint: msg.certFingerprint || '',
+              expiresAt: msg.expiresAt || Date.now() + 120_000,
+            });
+            break;
+          }
+
+          case 'wifi-paired': {
+            if (typeof msg.deviceId === 'string') {
+              knownDeviceIdsRef.current.add(msg.deviceId);
+              const pairedDevice: DeviceInfo = msg.device || {
+                id: msg.deviceId,
+                status: 'device',
+                model: 'Android Wi-Fi',
+                product: 'Wi-Fi / Hotspot',
+                isWireless: true,
+              };
+              setDevices((prev) => prev.some((d) => d.id === msg.deviceId) ? prev : [...prev, pairedDevice]);
+              setConnectionMode('wireless');
+              setWifiPairingOpen(false);
+              setSelectedDeviceId(msg.deviceId);
+              if (wsRef.current?.readyState === WebSocket.OPEN) {
+                wsRef.current.send(JSON.stringify({
+                  type: 'start-stream',
+                  deviceId: msg.deviceId,
+                  nativeTouch: !!nativeTouch[msg.deviceId],
+                }));
+              }
             }
             break;
           }
@@ -862,7 +915,7 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
               </span>
             </h1>
             <p className="text-[11px] text-slate-400 font-medium">
-              Secure Mode · USB only
+              Secure Mode · USB &amp; Wi-Fi
             </p>
           </div>
         </div>
@@ -911,8 +964,14 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
         </div>
         {storageError && <p role="alert" className="text-xs text-amber-200">Changes couldn’t be saved. Export your macro before locking.</p>}
 
-        {/* Device Manager Glass Card with Dropdown and Refresh */}
+        {/* Device Manager Glass Card with Mode Switcher, Dropdown and Refresh */}
         <DeviceManager
+          connectionMode={connectionMode}
+          onConnectionModeChange={(mode) => {
+            setConnectionMode(mode);
+            const match = devices.find((d) => (mode === 'wireless' ? !!d.isWireless : !d.isWireless));
+            if (match) setSelectedDeviceId(match.id);
+          }}
           devices={devices}
           selectedDeviceId={selectedDeviceId}
           streamingDeviceIds={streamingDeviceIds}
@@ -945,7 +1004,65 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
               packages,
             }));
           }}
+          onOpenWifiPairing={() => {
+            setWifiPairingOpen(true);
+            if (wsRef.current?.readyState === WebSocket.OPEN) {
+              wsRef.current.send(JSON.stringify({ type: 'create-wifi-pairing' }));
+            }
+          }}
         />
+        <WifiPairingModal
+          open={wifiPairingOpen}
+          pairing={wifiPairingInfo}
+          onClose={() => setWifiPairingOpen(false)}
+          onRegenerate={() => {
+            if (wsRef.current?.readyState === WebSocket.OPEN) {
+              wsRef.current.send(JSON.stringify({ type: 'create-wifi-pairing' }));
+            }
+          }}
+        />
+        {showModePicker && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+            <div className="ultra-glass-card rounded-2xl border border-indigo-500/35 w-full max-w-md p-6 flex flex-col gap-4">
+              <div>
+                <h2 className="text-base font-bold text-white">Choose Connection Mode</h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  Select how you want to mirror and control your Android device. You can switch anytime from the sidebar dropdown.
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConnectionMode('wired');
+                    setShowModePicker(false);
+                  }}
+                  className="flex flex-col items-center gap-2 p-4 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-100 transition-all"
+                >
+                  <Usb className="w-6 h-6 text-indigo-300" />
+                  <span className="text-xs font-bold">Wired (USB)</span>
+                  <span className="text-[10px] text-slate-400 text-center">ADB · Start/Stop Mirror · Root &amp; MCP</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConnectionMode('wireless');
+                    setShowModePicker(false);
+                    setWifiPairingOpen(true);
+                    if (wsRef.current?.readyState === WebSocket.OPEN) {
+                      wsRef.current.send(JSON.stringify({ type: 'create-wifi-pairing' }));
+                    }
+                  }}
+                  className="flex flex-col items-center gap-2 p-4 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-100 transition-all"
+                >
+                  <Wifi className="w-6 h-6 text-cyan-300" />
+                  <span className="text-xs font-bold">Wireless (Wi-Fi)</span>
+                  <span className="text-[10px] text-slate-400 text-center">QR Pairing · No Developer Options</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <MacroEditor
           deviceId={selectedDeviceId}
@@ -1016,7 +1133,9 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
         <div className="flex-1 flex items-center justify-center w-full overflow-y-auto no-scrollbar">
           {devices.length === 0 ? (
             <div className="text-center text-slate-500 text-xs">
-              Connect a device via USB to start mirroring.
+              {connectionMode === 'wireless'
+                ? 'Click Pair QR to connect a phone over Wi-Fi / Hotspot.'
+                : 'Connect a device via USB to start mirroring.'}
             </div>
           ) : viewMode === 'split' ? (
             // Side-by-Side (2 Active at a time in parallel)

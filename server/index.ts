@@ -6,6 +6,7 @@ import next from 'next';
 import { WebSocket } from 'ws';
 import net from 'net';
 import { AdbManager } from './adb';
+import { WifiIngestManager } from './wifi-ingest';
 import type { McpBridgeHooks } from './mcp';
 
 const dev = process.env.NODE_ENV !== 'production';
@@ -15,9 +16,11 @@ const PORT = parseInt(process.env.PORT || '3000', 10);
 
 
 export const adb = new AdbManager();
+export const wifiIngest = new WifiIngestManager();
 
 export interface StreamSession {
   deviceId: string;
+  wireless?: boolean;
   serverProc: any;
   videoSocket: net.Socket | null;
   audioSocket?: net.Socket | null;
@@ -30,7 +33,8 @@ export interface StreamSession {
   height?: number;
 }
 
-app.prepare().then(() => {
+app.prepare().then(async () => {
+  await wifiIngest.start();
   let pushToActiveDashboard: ((payload: object) => void) | null = null;
   let activeSessionsRef: Map<string, StreamSession> | null = null;
   const mcpHooks: McpBridgeHooks = {
@@ -40,6 +44,7 @@ app.prepare().then(() => {
       if (!s?.control?.writable || !s.videoSize) return null;
       return { socket: s.control, width: s.videoSize.width, height: s.videoSize.height };
     },
+    wifiIngest,
   };
   const {server,wss,access} = gateway(PORT, dev, adb, handle, mcpHooks);
   wss.on('connection', (ws: Client) => {
@@ -51,6 +56,52 @@ app.prepare().then(() => {
     pushToActiveDashboard = (payload) => {
       if (active()) ws.send(JSON.stringify(payload));
     };
+    wifiIngest.setCallbacks({
+      onVideoFrame: (deviceId, frame) => {
+        if (active() && auth.devices.has(deviceId)) ws.send(frame);
+      },
+      onAudioFrame: (deviceId, frame) => {
+        if (active() && auth.devices.has(deviceId)) ws.send(frame);
+      },
+      onMeta: (deviceId, meta) => {
+        const s = activeSessions.get(deviceId);
+        if (s) { s.width = meta.width; s.height = meta.height; }
+        if (active() && auth.devices.has(deviceId)) {
+          ws.send(JSON.stringify({ type: 'meta', deviceId, ...meta }));
+        }
+      },
+      onConnected: (deviceId) => {
+        if (!active()) return;
+        try {
+          const issued = auth.issueMcpToken(deviceId, false);
+          access.writeMcpTokenFile(issued.deviceId, issued.token);
+        } catch {}
+        const wDev = wifiIngest.getDeviceState(deviceId);
+        const device = wDev ? {
+          id: wDev.id,
+          status: 'device' as const,
+          model: wDev.model,
+          product: 'Wi-Fi / Hotspot',
+          isWireless: true,
+          rooted: false,
+          rootMethod: 'none' as const,
+        } : undefined;
+        void adb.getDevices().then((usb) => {
+          if (!active()) return;
+          ws.send(JSON.stringify({ type: 'devices', devices: [...usb, ...wifiIngest.getDevices()] }));
+          ws.send(JSON.stringify({ type: 'wifi-paired', deviceId, device }));
+        });
+      },
+      onDisconnected: (deviceId) => {
+        if (auth.devices.has(deviceId) || activeSessions.has(deviceId)) end(deviceId);
+        if (active()) {
+          void adb.getDevices().then((usb) => {
+            if (active()) ws.send(JSON.stringify({ type: 'devices', devices: [...usb, ...wifiIngest.getDevices()] }));
+          });
+        }
+      },
+      onAudit: (event) => access.audit(event),
+    });
     let generation = 0;
     let closed = false;
     const lock = () => {
@@ -61,6 +112,7 @@ app.prepare().then(() => {
       access.audit('locked');
       auth.revoke();
       access.clearMcpTokenFiles();
+      wifiIngest.revokeAll();
       generation++;
       for (const id of activeSessions.keys()) {
         adb.stopLogcatCollector(id);
@@ -133,14 +185,20 @@ app.prepare().then(() => {
         const msg = auth.command(data.toString());
         if (msg.type === 'lock') return lock();
         if (msg.type === 'activity') return;
-        if (!['get-devices','ping','start-stream','cancel-input'].includes(msg.type) &&
+        if (!['get-devices','ping','start-stream','cancel-input','create-wifi-pairing'].includes(msg.type) &&
             (msg.type !== 'stop-stream' && (!auth.devices.has(msg.deviceId) || !activeSessions.has(msg.deviceId)))) return;
         switch (msg.type) {
+          case 'create-wifi-pairing': {
+            if (active()) {
+              ws.send(JSON.stringify({ type: 'wifi-pairing-info', ...wifiIngest.createPairing() }));
+            }
+            break;
+          }
           case 'get-devices': {
-            const devices = await adb.getDevices();
+            const devices = [...(await adb.getDevices()), ...wifiIngest.getDevices()];
             for (const d of devices) {
               if (d.status === 'device') {
-                if (d.rooted === undefined) {
+                if (!d.isWireless && d.rooted === undefined) {
                   const root = await adb.checkRoot(d.id).catch(() => ({ rooted: false, method: 'none' as const }));
                   d.rooted = root.rooted;
                   d.rootMethod = root.method;
@@ -163,6 +221,22 @@ app.prepare().then(() => {
           }
           case 'start-stream': {
             if (typeof msg.deviceId !== 'string' || auth.devices.has(msg.deviceId) || pending.has(msg.deviceId)) return;
+            if (msg.deviceId.startsWith('wifi-')) {
+              const wDev = wifiIngest.getDeviceState(msg.deviceId);
+              if (!wDev) return;
+              auth.devices.add(msg.deviceId);
+              activeSessions.set(msg.deviceId, {
+                deviceId: msg.deviceId,
+                wireless: true,
+                serverProc: null,
+                videoSocket: null,
+                forwardPort: 0,
+                width: wDev.width,
+                height: wDev.height,
+              });
+              wifiIngest.startStream(msg.deviceId, false);
+              break;
+            }
             pending.add(msg.deviceId);
             const connected = await adb.getDevices();
             if (!active() || !pending.delete(msg.deviceId) ||
@@ -197,6 +271,21 @@ app.prepare().then(() => {
                   ws.send(JSON.stringify({ type: 'input-result', requestId: msg.requestId, deviceId: id, action: msg.type, ...data }));
               };
               try {
+                if (session?.wireless) {
+                  if (!session.width || !session.height || !valid()) throw Error('Start mirroring this device first');
+                  if (msg.type === 'context') {
+                    const ctx = await wifiIngest.requestFromPhone(id, 'context');
+                    reply({ ctx });
+                    return;
+                  }
+                  const size = { width: session.width, height: session.height };
+                  const step = { ...msg, keyCode: msg.code ?? msg.keyCode,
+                    normX: msg.normX ?? msg.normX1, normY: msg.normY ?? msg.normY1 };
+                  const action = step.normX == null && ['tap', 'swipe'].includes(msg.type) ? normalize(step, size) : step;
+                  wifiIngest.sendInput(id, { type: msg.type, ...action });
+                  reply({ wireless: true });
+                  return;
+                }
                 await adb.ordered(id, async () => {
                   if (!session?.width || !session.height || !valid()) throw Error('Start mirroring this device first');
                   const size = { width: session.width, height: session.height };
@@ -257,6 +346,7 @@ app.prepare().then(() => {
           // Feature #3: Context-Aware Game Detection
           case 'check-game-mode': {
             const session = activeSessions.get(msg.deviceId);
+            if (session?.wireless) break;
             if (session?.width && session.height) {
               const size = await adb.getDeviceScreenSize(msg.deviceId, {width: session.width, height: session.height});
               Object.assign(session, size);
@@ -288,6 +378,11 @@ app.prepare().then(() => {
           case 'set-audio-stream': {
             const session = activeSessions.get(msg.deviceId);
             if (!session || typeof msg.enabled !== 'boolean') return;
+            if (session.wireless) {
+              session.audioEnabled = msg.enabled;
+              wifiIngest.startStream(msg.deviceId, msg.enabled);
+              break;
+            }
             if (!msg.enabled) session.audioEnabled = false;
             await start(msg.deviceId, !!session.nativeTouch, msg.enabled);
             break;
@@ -356,6 +451,11 @@ app.prepare().then(() => {
     const session = activeSessions.get(deviceId);
     if (!session) return;
     activeSessions.delete(deviceId);
+    if (session.wireless) {
+      wifiIngest.stopStream(deviceId);
+      access.audit('stream-stop');
+      return;
+    }
     session.control?.destroy();
     session.videoSocket?.destroy();
     if (session.audioSocket) access.audit('capture-off');

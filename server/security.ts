@@ -174,7 +174,7 @@ export class Access {
     }
   }
 
-  audit(event: 'unlocked'|'denied'|'locked'|'paired'|'rejected'|'capture-on'|'capture-off'|'stream-start'|'stream-stop'|'mcp-call'|'mcp-token-reset'|'root-inspect'|'privacy-on'|'privacy-off') {
+  audit(event: 'unlocked'|'denied'|'locked'|'paired'|'rejected'|'capture-on'|'capture-off'|'stream-start'|'stream-stop'|'mcp-call'|'mcp-token-reset'|'root-inspect'|'wifi-paired'|'wifi-unpaired') {
     try {
       const file = path.join(this.dir, 'events.log');
       if (fs.existsSync(file) && fs.statSync(file).size > 512_000) fs.renameSync(file, file + '.1');

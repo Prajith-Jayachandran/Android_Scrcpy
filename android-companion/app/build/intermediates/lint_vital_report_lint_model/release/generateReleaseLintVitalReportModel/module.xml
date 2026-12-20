@@ -1,0 +1,19 @@
+<lint-module
+    format="1"
+    dir="/home/prajithj/Android_Scrcpy/android-companion/app"
+    name=":app"
+    type="APP"
+    maven="AetherCompanion:app:unspecified"
+    agpVersion="8.5.2"
+    buildFolder="build"
+    bootClassPath="/home/prajithj/Android/Sdk/platforms/android-34/android.jar:/home/prajithj/Android/Sdk/build-tools/34.0.0/core-lambda-stubs.jar"
+    javaSourceLevel="17"
+    compileTarget="android-34"
+    neverShrinking="true">
+  <lintOptions
+      abortOnError="true"
+      absolutePaths="true"
+      checkReleaseBuilds="true"
+      explainIssues="true"/>
+  <variant name="release"/>
+</lint-module>

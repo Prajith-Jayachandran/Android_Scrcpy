@@ -10,6 +10,7 @@ export interface DeviceInfo {
   status: 'device' | 'unauthorized' | 'offline' | 'unknown';
   model?: string;
   product?: string;
+  isWireless?: boolean;
   rooted?: boolean;
   rootMethod?: 'magisk' | 'kernelsu' | 'su' | 'none';
 }

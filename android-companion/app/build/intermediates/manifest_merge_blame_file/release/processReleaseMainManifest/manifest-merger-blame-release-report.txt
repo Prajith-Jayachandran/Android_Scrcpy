@@ -1,0 +1,226 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="com.aether.companion"
+4    android:versionCode="1"
+5    android:versionName="2.0.0" >
+6
+7    <uses-sdk
+8        android:minSdkVersion="26"
+9        android:targetSdkVersion="34" />
+10
+11    <uses-permission android:name="android.permission.INTERNET" />
+11-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:3:5-67
+11-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:3:22-64
+12    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+12-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:4:5-79
+12-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:4:22-76
+13    <uses-permission android:name="android.permission.CAMERA" />
+13-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:5:5-65
+13-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:5:22-62
+14    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+14-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:6:5-77
+14-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:6:22-74
+15    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+15-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:7:5-94
+15-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:7:22-91
+16    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+16-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:8:5-71
+16-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:8:22-68
+17
+18    <permission
+18-->[androidx.core:core:1.13.1] /home/prajithj/.gradle/caches/transforms-4/2afe054eb450f3c2e302f9ddf11bee9d/transformed/core-1.13.1/AndroidManifest.xml:22:5-24:47
+19        android:name="com.aether.companion.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+19-->[androidx.core:core:1.13.1] /home/prajithj/.gradle/caches/transforms-4/2afe054eb450f3c2e302f9ddf11bee9d/transformed/core-1.13.1/AndroidManifest.xml:23:9-81
+20        android:protectionLevel="signature" />
+20-->[androidx.core:core:1.13.1] /home/prajithj/.gradle/caches/transforms-4/2afe054eb450f3c2e302f9ddf11bee9d/transformed/core-1.13.1/AndroidManifest.xml:24:9-44
+21
+22    <uses-permission android:name="com.aether.companion.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" /> <!-- Don't require camera, as this requires a rear camera. This allows it to work on the Nexus 7 -->
+22-->[androidx.core:core:1.13.1] /home/prajithj/.gradle/caches/transforms-4/2afe054eb450f3c2e302f9ddf11bee9d/transformed/core-1.13.1/AndroidManifest.xml:26:5-97
+22-->[androidx.core:core:1.13.1] /home/prajithj/.gradle/caches/transforms-4/2afe054eb450f3c2e302f9ddf11bee9d/transformed/core-1.13.1/AndroidManifest.xml:26:22-94
+23    <uses-feature
+23-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:25:5-27:36
+24        android:name="android.hardware.camera"
+24-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:26:9-47
+25        android:required="false" />
+25-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:27:9-33
+26    <uses-feature
+26-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:28:5-30:36
+27        android:name="android.hardware.camera.front"
+27-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:29:9-53
+28        android:required="false" /> <!-- TODO replace above two with next line after Android 4.2 -->
+28-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:30:9-33
+29    <!-- <uses-feature android:name="android.hardware.camera.any"/> -->
+30    <uses-feature
+30-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:33:5-35:36
+31        android:name="android.hardware.camera.autofocus"
+31-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:34:9-57
+32        android:required="false" />
+32-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:35:9-33
+33    <uses-feature
+33-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:36:5-38:36
+34        android:name="android.hardware.camera.flash"
+34-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:37:9-53
+35        android:required="false" />
+35-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:38:9-33
+36    <uses-feature
+36-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:39:5-41:36
+37        android:name="android.hardware.screen.landscape"
+37-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:40:9-57
+38        android:required="false" />
+38-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:41:9-33
+39    <uses-feature
+39-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:42:5-44:36
+40        android:name="android.hardware.wifi"
+40-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:43:9-45
+41        android:required="false" />
+41-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:44:9-33
+42
+43    <application
+43-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:10:5-43:19
+44        android:allowBackup="false"
+44-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:11:9-36
+45        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
+45-->[androidx.core:core:1.13.1] /home/prajithj/.gradle/caches/transforms-4/2afe054eb450f3c2e302f9ddf11bee9d/transformed/core-1.13.1/AndroidManifest.xml:28:18-86
+46        android:extractNativeLibs="false"
+47        android:icon="@mipmap/ic_launcher"
+47-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:12:9-43
+48        android:label="@string/app_name"
+48-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:14:9-41
+49        android:roundIcon="@mipmap/ic_launcher"
+49-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:13:9-48
+50        android:supportsRtl="true"
+50-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:15:9-35
+51        android:theme="@style/Theme.Material3.DayNight.NoActionBar" >
+51-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:16:9-68
+52        <activity
+52-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:18:9-25:20
+53            android:name="com.aether.companion.MainActivity"
+53-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:19:13-41
+54            android:exported="true" >
+54-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:20:13-36
+55            <intent-filter>
+55-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:21:13-24:29
+56                <action android:name="android.intent.action.MAIN" />
+56-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:22:17-69
+56-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:22:25-66
+57
+58                <category android:name="android.intent.category.LAUNCHER" />
+58-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:23:17-77
+58-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:23:27-74
+59            </intent-filter>
+60        </activity>
+61
+62        <service
+62-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:27:9-30:63
+63            android:name="com.aether.companion.MirrorForegroundService"
+63-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:28:13-52
+64            android:exported="false"
+64-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:29:13-37
+65            android:foregroundServiceType="mediaProjection" />
+65-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:30:13-60
+66        <service
+66-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:32:9-42:19
+67            android:name="com.aether.companion.MirrorAccessibilityService"
+67-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:33:13-55
+68            android:exported="false"
+68-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:34:13-37
+69            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" >
+69-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:35:13-79
+70            <intent-filter>
+70-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:36:13-38:29
+71                <action android:name="android.accessibilityservice.AccessibilityService" />
+71-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:37:17-92
+71-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:37:25-89
+72            </intent-filter>
+73
+74            <meta-data
+74-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:39:13-41:72
+75                android:name="android.accessibilityservice"
+75-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:40:17-60
+76                android:resource="@xml/accessibility_service_config" />
+76-->/home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:41:17-69
+77        </service>
+78
+79        <provider
+79-->[androidx.emoji2:emoji2:1.3.0] /home/prajithj/.gradle/caches/transforms-4/8a58b36eb86ef235c4a48effe4d83bef/transformed/emoji2-1.3.0/AndroidManifest.xml:24:9-32:20
+80            android:name="androidx.startup.InitializationProvider"
+80-->[androidx.emoji2:emoji2:1.3.0] /home/prajithj/.gradle/caches/transforms-4/8a58b36eb86ef235c4a48effe4d83bef/transformed/emoji2-1.3.0/AndroidManifest.xml:25:13-67
+81            android:authorities="com.aether.companion.androidx-startup"
+81-->[androidx.emoji2:emoji2:1.3.0] /home/prajithj/.gradle/caches/transforms-4/8a58b36eb86ef235c4a48effe4d83bef/transformed/emoji2-1.3.0/AndroidManifest.xml:26:13-68
+82            android:exported="false" >
+82-->[androidx.emoji2:emoji2:1.3.0] /home/prajithj/.gradle/caches/transforms-4/8a58b36eb86ef235c4a48effe4d83bef/transformed/emoji2-1.3.0/AndroidManifest.xml:27:13-37
+83            <meta-data
+83-->[androidx.emoji2:emoji2:1.3.0] /home/prajithj/.gradle/caches/transforms-4/8a58b36eb86ef235c4a48effe4d83bef/transformed/emoji2-1.3.0/AndroidManifest.xml:29:13-31:52
+84                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+84-->[androidx.emoji2:emoji2:1.3.0] /home/prajithj/.gradle/caches/transforms-4/8a58b36eb86ef235c4a48effe4d83bef/transformed/emoji2-1.3.0/AndroidManifest.xml:30:17-75
+85                android:value="androidx.startup" />
+85-->[androidx.emoji2:emoji2:1.3.0] /home/prajithj/.gradle/caches/transforms-4/8a58b36eb86ef235c4a48effe4d83bef/transformed/emoji2-1.3.0/AndroidManifest.xml:31:17-49
+86            <meta-data
+86-->[androidx.lifecycle:lifecycle-process:2.6.2] /home/prajithj/.gradle/caches/transforms-4/3bb5c05ebd20962f843131d27d8a29aa/transformed/lifecycle-process-2.6.2/AndroidManifest.xml:29:13-31:52
+87                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+87-->[androidx.lifecycle:lifecycle-process:2.6.2] /home/prajithj/.gradle/caches/transforms-4/3bb5c05ebd20962f843131d27d8a29aa/transformed/lifecycle-process-2.6.2/AndroidManifest.xml:30:17-78
+88                android:value="androidx.startup" />
+88-->[androidx.lifecycle:lifecycle-process:2.6.2] /home/prajithj/.gradle/caches/transforms-4/3bb5c05ebd20962f843131d27d8a29aa/transformed/lifecycle-process-2.6.2/AndroidManifest.xml:31:17-49
+89            <meta-data
+89-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:29:13-31:52
+90                android:name="androidx.profileinstaller.ProfileInstallerInitializer"
+90-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:30:17-85
+91                android:value="androidx.startup" />
+91-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:31:17-49
+92        </provider>
+93
+94        <receiver
+94-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:34:9-52:20
+95            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+95-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:35:13-76
+96            android:directBootAware="false"
+96-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:36:13-44
+97            android:enabled="true"
+97-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:37:13-35
+98            android:exported="true"
+98-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:38:13-36
+99            android:permission="android.permission.DUMP" >
+99-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:39:13-57
+100            <intent-filter>
+100-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:40:13-42:29
+101                <action android:name="androidx.profileinstaller.action.INSTALL_PROFILE" />
+101-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:41:17-91
+101-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:41:25-88
+102            </intent-filter>
+103            <intent-filter>
+103-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:43:13-45:29
+104                <action android:name="androidx.profileinstaller.action.SKIP_FILE" />
+104-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:44:17-85
+104-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:44:25-82
+105            </intent-filter>
+106            <intent-filter>
+106-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:46:13-48:29
+107                <action android:name="androidx.profileinstaller.action.SAVE_PROFILE" />
+107-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:47:17-88
+107-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:47:25-85
+108            </intent-filter>
+109            <intent-filter>
+109-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:49:13-51:29
+110                <action android:name="androidx.profileinstaller.action.BENCHMARK_OPERATION" />
+110-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:50:17-95
+110-->[androidx.profileinstaller:profileinstaller:1.3.1] /home/prajithj/.gradle/caches/transforms-4/a8ceb7db9e542884b66bfcc33ba1e862/transformed/profileinstaller-1.3.1/AndroidManifest.xml:50:25-92
+111            </intent-filter>
+112        </receiver>
+113
+114        <activity
+114-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:47:9-53:63
+115            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+115-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:48:13-74
+116            android:clearTaskOnLaunch="true"
+116-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:49:13-45
+117            android:screenOrientation="sensorLandscape"
+117-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:50:13-56
+118            android:stateNotNeeded="true"
+118-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:51:13-42
+119            android:theme="@style/zxing_CaptureTheme"
+119-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:52:13-54
+120            android:windowSoftInputMode="stateAlwaysHidden" />
+120-->[com.journeyapps:zxing-android-embedded:4.3.0] /home/prajithj/.gradle/caches/transforms-4/fbe18b236fc1a7867206bc5bcde757b3/transformed/zxing-android-embedded-4.3.0/AndroidManifest.xml:53:13-60
+121    </application>
+122
+123</manifest>

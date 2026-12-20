@@ -5,6 +5,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 import type { AdbManager } from './adb';
 import type { Access } from './security';
+import type { WifiIngestManager } from './wifi-ingest';
 import { sendGesture } from './touch';
 import { inputArgs } from '../src/lib/input';
 import type { AdbNamespace, MacroStep, MacroWorkflow } from '../src/lib/types';
@@ -12,6 +13,7 @@ import type { AdbNamespace, MacroStep, MacroWorkflow } from '../src/lib/types';
 export interface McpBridgeHooks {
   pushToDashboard: (payload: object) => void;
   getActiveControl?: (deviceId: string) => { socket: import('net').Socket; width: number; height: number } | null;
+  wifiIngest?: WifiIngestManager;
 }
 
 export interface McpDeps {
@@ -116,8 +118,13 @@ function requireUnlocked(access: Access) {
   return session;
 }
 
-async function requireUnlockedDevice(adb: AdbManager, access: Access, deviceId: string) {
+async function requireUnlockedDevice(adb: AdbManager, access: Access, deviceId: string, hooks?: McpBridgeHooks) {
   requireUnlocked(access);
+  if (deviceId.startsWith('wifi-')) {
+    const wDev = hooks?.wifiIngest?.getDeviceState(deviceId);
+    if (!wDev) throw Error(`Wireless device ${deviceId} is not connected`);
+    return { width: wDev.width, height: wDev.height, locked: false, packageName: 'wireless', activity: '', rotation: 0 };
+  }
   const devices = await adb.getDevices();
   const target = devices.find(d => d.id === deviceId && d.status === 'device');
   if (!target) throw Error(`USB device ${deviceId} is not connected or unauthorized`);
@@ -134,12 +141,14 @@ export function createAetherMcpServer(deps: McpDeps) {
   const { adb, access, hooks, boundDeviceId } = deps;
   const server = new McpServer({ name: 'aether-mirror', version: '2.0.0' });
 
-  server.tool('list_devices', 'List USB-connected Android devices and their root status', {}, async () => {
+  server.tool('list_devices', 'List USB and Wi-Fi connected Android devices and their root status', {}, async () => {
     requireUnlocked(access);
     access.audit('mcp-call');
-    const devices = (await adb.getDevices()).filter(d => !boundDeviceId || d.id === boundDeviceId);
+    const usb = await adb.getDevices();
+    const wifi = hooks?.wifiIngest?.getDevices() || [];
+    const devices = [...usb, ...wifi].filter(d => !boundDeviceId || d.id === boundDeviceId);
     const enriched = await Promise.all(devices.map(async (d) => {
-      if (d.status !== 'device') return d;
+      if (d.status !== 'device' || d.isWireless) return d;
       const root = await adb.checkRoot(d.id).catch(() => ({ rooted: false, method: 'none' as const }));
       return { ...d, rooted: root.rooted, rootMethod: root.method };
     }));
@@ -154,6 +163,18 @@ export function createAetherMcpServer(deps: McpDeps) {
       requireUnlocked(access);
       assertDeviceScope(boundDeviceId, deviceId);
       access.audit('mcp-call');
+      if (deviceId.startsWith('wifi-')) {
+        const wDev = hooks?.wifiIngest?.getDeviceState(deviceId);
+        if (!wDev) throw Error(`Wireless device ${deviceId} is not connected`);
+        return textResult({
+          deviceId,
+          transport: 'wifi',
+          rooted: false,
+          rootMethod: 'none',
+          screenSize: { width: wDev.width, height: wDev.height },
+          namespaces: [],
+        });
+      }
       return textResult(await adb.getCapabilities(deviceId));
     }
   );
@@ -166,18 +187,25 @@ export function createAetherMcpServer(deps: McpDeps) {
       requireUnlocked(access);
       assertDeviceScope(boundDeviceId, deviceId);
       access.audit('mcp-call');
+      if (deviceId.startsWith('wifi-')) {
+        return textResult(await hooks!.wifiIngest!.requestFromPhone(deviceId, 'context'));
+      }
       return textResult(await adb.context(deviceId));
     }
   );
 
   server.tool(
     'dump_ui_tree',
-    'Dump the live Android UI Automator hierarchy in memory',
+    'Dump the live Android UI hierarchy in memory (UI Automator over USB, Accessibility over Wi-Fi)',
     { deviceId: z.string().min(1) },
     async ({ deviceId }) => {
       assertDeviceScope(boundDeviceId, deviceId);
-      await requireUnlockedDevice(adb, access, deviceId);
+      await requireUnlockedDevice(adb, access, deviceId, hooks);
       access.audit('mcp-call');
+      if (deviceId.startsWith('wifi-')) {
+        const nodes = await hooks!.wifiIngest!.requestFromPhone(deviceId, 'dump_ui_tree');
+        return textResult({ count: Array.isArray(nodes) ? nodes.length : 0, nodes });
+      }
       const nodes = await adb.dumpUiTree(deviceId);
       return textResult({ count: nodes.length, nodes });
     }
@@ -191,6 +219,10 @@ export function createAetherMcpServer(deps: McpDeps) {
       requireUnlocked(access);
       assertDeviceScope(boundDeviceId, deviceId);
       access.audit('mcp-call');
+      if (deviceId.startsWith('wifi-')) {
+        const res = await hooks!.wifiIngest!.requestFromPhone<{ data: string }>(deviceId, 'screenshot');
+        return { content: [{ type: 'image' as const, data: res.data, mimeType: 'image/png' }] };
+      }
       const buf = await adb.captureScreenshot(deviceId);
       return {
         content: [{ type: 'image' as const, data: buf.toString('base64'), mimeType: 'image/png' }],
@@ -200,7 +232,7 @@ export function createAetherMcpServer(deps: McpDeps) {
 
   server.tool(
     'adb_run',
-    'Dynamically execute an allowlisted ADB shell namespace command on the target device',
+    'Dynamically execute an allowlisted ADB shell namespace command on a USB device',
     {
       deviceId: z.string().min(1),
       namespace: z.enum(['am', 'pm', 'input', 'settings', 'dumpsys', 'cmd', 'wm', 'logcat', 'monkey', 'su']),
@@ -208,7 +240,8 @@ export function createAetherMcpServer(deps: McpDeps) {
     },
     async ({ deviceId, namespace, args }) => {
       assertDeviceScope(boundDeviceId, deviceId);
-      await requireUnlockedDevice(adb, access, deviceId);
+      if (deviceId.startsWith('wifi-')) throw Error('USB ADB connection required for adb_run');
+      await requireUnlockedDevice(adb, access, deviceId, hooks);
       access.audit('mcp-call');
       const output = await adb.runDynamicAdb(deviceId, namespace, args);
       return textResult({ namespace, output });
@@ -221,8 +254,12 @@ export function createAetherMcpServer(deps: McpDeps) {
     { deviceId: z.string().min(1), x: z.number(), y: z.number() },
     async ({ deviceId, x, y }) => {
       assertDeviceScope(boundDeviceId, deviceId);
-      const ctx = await requireUnlockedDevice(adb, access, deviceId);
+      const ctx = await requireUnlockedDevice(adb, access, deviceId, hooks);
       access.audit('mcp-call');
+      if (deviceId.startsWith('wifi-')) {
+        hooks!.wifiIngest!.sendInput(deviceId, { type: 'tap', normX: x / ctx.width, normY: y / ctx.height, x, y });
+        return textResult({ ok: true, x, y });
+      }
       const ctrl = hooks?.getActiveControl?.(deviceId);
       if (ctrl) {
         await sendGesture(ctrl.socket, { id: 'mcp', type: 'tap', delayMs: 0, normX: x / ctx.width, normY: y / ctx.height }, { width: ctrl.width, height: ctrl.height });
@@ -246,8 +283,19 @@ export function createAetherMcpServer(deps: McpDeps) {
     },
     async ({ deviceId, x1, y1, x2, y2, durationMs = 250 }) => {
       assertDeviceScope(boundDeviceId, deviceId);
-      await requireUnlockedDevice(adb, access, deviceId);
+      const ctx = await requireUnlockedDevice(adb, access, deviceId, hooks);
       access.audit('mcp-call');
+      if (deviceId.startsWith('wifi-')) {
+        hooks!.wifiIngest!.sendInput(deviceId, {
+          type: 'swipe',
+          normX: x1 / ctx.width,
+          normY: y1 / ctx.height,
+          normX2: x2 / ctx.width,
+          normY2: y2 / ctx.height,
+          duration: durationMs,
+        });
+        return textResult({ ok: true });
+      }
       await adb.shell(deviceId, 'input', 'swipe', String(Math.round(x1)), String(Math.round(y1)), String(Math.round(x2)), String(Math.round(y2)), String(Math.round(durationMs)));
       return textResult({ ok: true });
     }
@@ -259,8 +307,12 @@ export function createAetherMcpServer(deps: McpDeps) {
     { deviceId: z.string().min(1), keyCode: z.number().int() },
     async ({ deviceId, keyCode }) => {
       assertDeviceScope(boundDeviceId, deviceId);
-      await requireUnlockedDevice(adb, access, deviceId);
+      await requireUnlockedDevice(adb, access, deviceId, hooks);
       access.audit('mcp-call');
+      if (deviceId.startsWith('wifi-')) {
+        hooks!.wifiIngest!.sendInput(deviceId, { type: 'key', keyCode });
+        return textResult({ ok: true, keyCode });
+      }
       await adb.shell(deviceId, 'input', 'keyevent', String(keyCode));
       return textResult({ ok: true, keyCode });
     }
@@ -272,8 +324,12 @@ export function createAetherMcpServer(deps: McpDeps) {
     { deviceId: z.string().min(1), text: z.string().max(500) },
     async ({ deviceId, text }) => {
       assertDeviceScope(boundDeviceId, deviceId);
-      const ctx = await requireUnlockedDevice(adb, access, deviceId);
+      const ctx = await requireUnlockedDevice(adb, access, deviceId, hooks);
       access.audit('mcp-call');
+      if (deviceId.startsWith('wifi-')) {
+        hooks!.wifiIngest!.sendInput(deviceId, { type: 'text', text });
+        return textResult({ ok: true });
+      }
       await adb.shell(deviceId, 'input', ...inputArgs({ id: 'mcp', type: 'text', delayMs: 0, text }, ctx));
       return textResult({ ok: true });
     }
@@ -304,16 +360,28 @@ export function createAetherMcpServer(deps: McpDeps) {
     async ({ deviceId, resourceId, text, contentDesc }) => {
       if (!resourceId && !text && !contentDesc) throw Error('Provide resourceId, text, or contentDesc');
       assertDeviceScope(boundDeviceId, deviceId);
-      await requireUnlockedDevice(adb, access, deviceId);
+      const ctx = await requireUnlockedDevice(adb, access, deviceId, hooks);
       access.audit('mcp-call');
-      const nodes = await adb.dumpUiTree(deviceId);
+      const nodes = deviceId.startsWith('wifi-')
+        ? await hooks!.wifiIngest!.requestFromPhone<any[]>(deviceId, 'dump_ui_tree')
+        : await adb.dumpUiTree(deviceId);
       const match = nodes.find(n =>
         (resourceId && n.resourceId === resourceId) ||
-        (text && n.text.toLowerCase() === text.toLowerCase()) ||
-        (contentDesc && n.contentDesc.toLowerCase() === contentDesc.toLowerCase())
+        (text && String(n.text || '').toLowerCase() === text.toLowerCase()) ||
+        (contentDesc && String(n.contentDesc || '').toLowerCase() === contentDesc.toLowerCase())
       );
       if (!match) throw Error('Matching UI element not found on screen');
-      await adb.shell(deviceId, 'input', 'tap', String(match.center.x), String(match.center.y));
+      if (deviceId.startsWith('wifi-')) {
+        hooks!.wifiIngest!.sendInput(deviceId, {
+          type: 'tap',
+          normX: match.center.x / ctx.width,
+          normY: match.center.y / ctx.height,
+          x: match.center.x,
+          y: match.center.y,
+        });
+      } else {
+        await adb.shell(deviceId, 'input', 'tap', String(match.center.x), String(match.center.y));
+      }
       return textResult({ ok: true, tapped: match });
     }
   );
