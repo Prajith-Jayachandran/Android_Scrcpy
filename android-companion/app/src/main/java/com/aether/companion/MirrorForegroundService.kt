@@ -44,17 +44,21 @@ class MirrorForegroundService : Service() {
     }
 
     private var projection: MediaProjection? = null
+    private var callbackRegistered = false
     private var virtualDisplay: VirtualDisplay? = null
     private var videoCodec: MediaCodec? = null
     private var audioRecord: AudioRecord? = null
     private val videoRunning = AtomicBoolean(false)
     private val audioRunning = AtomicBoolean(false)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var width = 1080
     private var height = 2400
     private var density = 420
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
+            callbackRegistered = false
+            projection = null
             stopVideoEncoder()
             stopAudioCapture()
             WifiTransportClient.sendDisconnect()
@@ -88,9 +92,17 @@ class MirrorForegroundService : Service() {
         density = intent?.getIntExtra(EXTRA_DENSITY, 420) ?: 420
 
         if (code == Activity.RESULT_OK && data != null) {
+            stopVideoEncoder()
+            stopAudioCapture()
+            runCatching { projection?.unregisterCallback(projectionCallback) }
+            runCatching { projection?.stop() }
+            projection = null
+            callbackRegistered = false
+
             val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            projection = mgr.getMediaProjection(code, data)?.apply {
-                registerCallback(projectionCallback, Handler(Looper.getMainLooper()))
+            projection = mgr.getMediaProjection(code, data)?.also { proj ->
+                proj.registerCallback(projectionCallback, mainHandler)
+                callbackRegistered = true
             }
 
             WifiTransportClient.setListener(object : WifiTransportClient.ControlListener {
@@ -103,7 +115,15 @@ class MirrorForegroundService : Service() {
                     stopAudioCapture()
                 }
                 override fun onControlCommand(msg: JSONObject) {
-                    MirrorAccessibilityService.instance?.handleCommand(msg, width, height)
+                    val svc = MirrorAccessibilityService.instance
+                    if (svc != null) {
+                        svc.handleCommand(msg, width, height)
+                    } else if (msg.optString("type") in listOf("tap", "swipe", "key", "text")) {
+                        WifiTransportClient.updateStreamingState(
+                            videoRunning.get(),
+                            "Enable Touch Control (Accessibility) in app"
+                        )
+                    }
                 }
                 override fun onConnectionState(connected: Boolean, message: String) {
                     if (!connected) {
@@ -116,28 +136,82 @@ class MirrorForegroundService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun computeAlignedSize(maxLongEdge: Int): Pair<Int, Int> {
+        val longEdge = maxOf(width, height).coerceAtLeast(1)
+        val scale = if (longEdge > maxLongEdge) maxLongEdge.toDouble() / longEdge.toDouble() else 1.0
+        val w = (((width * scale).toInt() / 16) * 16).coerceAtLeast(16)
+        val h = (((height * scale).toInt() / 16) * 16).coerceAtLeast(16)
+        return w to h
+    }
+
+    private fun configureEncoderWithFallbacks(): Triple<MediaCodec, Int, Int> {
+        data class Profile(val maxEdge: Int, val fps: Int, val bitrate: Int, val lowLatency: Boolean)
+        val profiles = listOf(
+            Profile(1280, 60, 2_500_000, true),
+            Profile(1280, 30, 2_000_000, false),
+            Profile(960, 30, 1_500_000, false),
+        )
+        var lastErr: Throwable? = null
+        for (p in profiles) {
+            val (w, h) = computeAlignedSize(p.maxEdge)
+            var codec: MediaCodec? = null
+            try {
+                val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                    setInteger(MediaFormat.KEY_BIT_RATE, p.bitrate)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, p.fps)
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                    if (p.lowLatency) {
+                        setInteger(MediaFormat.KEY_PRIORITY, 0)
+                        setInteger(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                        }
+                    }
+                }
+                codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                return Triple(codec, w, h)
+            } catch (e: Throwable) {
+                lastErr = e
+                runCatching { codec?.release() }
+            }
+        }
+        throw lastErr ?: IllegalStateException("No compatible H.264 encoder profile")
+    }
+
     private fun startVideoEncoder() {
         if (videoRunning.getAndSet(true)) return
+        var codec: MediaCodec? = null
         try {
-            val alignedW = (width / 8) * 8
-            val alignedH = (height / 8) * 8
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, alignedW, alignedH).apply {
-                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, 4_000_000)
-                setInteger(MediaFormat.KEY_FRAME_RATE, 60)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-                setInteger(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000)
+            val proj = projection ?: throw IllegalStateException("Screen capture permission expired")
+            if (!callbackRegistered) {
+                proj.registerCallback(projectionCallback, mainHandler)
+                callbackRegistered = true
             }
-            val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val (configuredCodec, alignedW, alignedH) = configureEncoderWithFallbacks()
+            codec = configuredCodec
             val surface = codec.createInputSurface()
             codec.start()
             videoCodec = codec
 
-            virtualDisplay = projection?.createVirtualDisplay(
-                "AetherWifiMirror", alignedW, alignedH, density,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null
-            )
+            virtualDisplay = try {
+                proj.createVirtualDisplay(
+                    "AetherWifiMirror", alignedW, alignedH, density,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null
+                )
+            } catch (e: IllegalStateException) {
+                // Retry once after explicitly re-registering MediaProjection callback on main looper
+                proj.registerCallback(projectionCallback, mainHandler)
+                callbackRegistered = true
+                proj.createVirtualDisplay(
+                    "AetherWifiMirror", alignedW, alignedH, density,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null
+                )
+            }
 
             WifiTransportClient.sendJson(
                 JSONObject()
@@ -148,7 +222,7 @@ class MirrorForegroundService : Service() {
                     .put("physicalHeight", height)
                     .put("model", Build.MODEL)
             )
-            WifiTransportClient.updateStreamingState(true, "Streaming 60 FPS")
+            WifiTransportClient.updateStreamingState(true, "Streaming Low-Latency")
 
             runCatching {
                 codec.setParameters(Bundle().apply {
@@ -157,6 +231,7 @@ class MirrorForegroundService : Service() {
             }
 
             Thread {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY)
                 val info = MediaCodec.BufferInfo()
                 while (videoRunning.get()) {
                     val idx = runCatching { codec.dequeueOutputBuffer(info, 10_000) }.getOrDefault(-1)
@@ -189,9 +264,16 @@ class MirrorForegroundService : Service() {
                     }
                 }
             }.start()
+        } catch (e: SecurityException) {
+            runCatching { codec?.release() }
+            stopVideoEncoder()
+            projection = null
+            callbackRegistered = false
+            WifiTransportClient.updateStreamingState(false, "Tap Grant Screen Capture to resume")
         } catch (e: Throwable) {
-            videoRunning.set(false)
-            WifiTransportClient.updateStreamingState(false, "Capture error: ${e.message}")
+            runCatching { codec?.release() }
+            stopVideoEncoder()
+            WifiTransportClient.updateStreamingState(false, "Capture error: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 

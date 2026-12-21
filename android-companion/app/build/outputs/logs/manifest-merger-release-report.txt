@@ -1,9 +1,9 @@
 -- Merging decision tree log ---
 manifest
-ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:2:1-44:12
-INJECTED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:2:1-44:12
-INJECTED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:2:1-44:12
-INJECTED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:2:1-44:12
+ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:2:1-45:12
+INJECTED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:2:1-45:12
+INJECTED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:2:1-45:12
+INJECTED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:2:1-45:12
 MERGED from [com.google.android.material:material:1.12.0] /home/prajithj/.gradle/caches/transforms-4/293c519e519090dab814d1f4ea7681d3/transformed/material-1.12.0/AndroidManifest.xml:17:1-24:12
 MERGED from [androidx.appcompat:appcompat-resources:1.7.0] /home/prajithj/.gradle/caches/transforms-4/666c09e804fb2758cb919803d06349d1/transformed/appcompat-resources-1.7.0/AndroidManifest.xml:2:1-7:12
 MERGED from [androidx.constraintlayout:constraintlayout:2.0.1] /home/prajithj/.gradle/caches/transforms-4/5c2b3ded5206c9daac37c5613193e786/transformed/constraintlayout-2.0.1/AndroidManifest.xml:2:1-11:12
@@ -81,8 +81,8 @@ ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidM
 	android:name
 		ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:8:22-68
 application
-ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:10:5-43:19
-INJECTED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:10:5-43:19
+ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:10:5-44:19
+INJECTED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:10:5-44:19
 MERGED from [com.google.android.material:material:1.12.0] /home/prajithj/.gradle/caches/transforms-4/293c519e519090dab814d1f4ea7681d3/transformed/material-1.12.0/AndroidManifest.xml:22:5-20
 MERGED from [com.google.android.material:material:1.12.0] /home/prajithj/.gradle/caches/transforms-4/293c519e519090dab814d1f4ea7681d3/transformed/material-1.12.0/AndroidManifest.xml:22:5-20
 MERGED from [androidx.constraintlayout:constraintlayout:2.0.1] /home/prajithj/.gradle/caches/transforms-4/5c2b3ded5206c9daac37c5613193e786/transformed/constraintlayout-2.0.1/AndroidManifest.xml:9:5-20
@@ -142,25 +142,27 @@ ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidM
 	android:name
 		ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:28:13-52
 service#com.aether.companion.MirrorAccessibilityService
-ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:32:9-42:19
+ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:32:9-43:19
+	android:label
+		ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:34:13-45
 	android:exported
-		ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:34:13-37
+		ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:35:13-36
 	android:permission
-		ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:35:13-79
+		ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:36:13-79
 	android:name
 		ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:33:13-55
 intent-filter#action:name:android.accessibilityservice.AccessibilityService
-ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:36:13-38:29
+ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:37:13-39:29
 action#android.accessibilityservice.AccessibilityService
-ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:37:17-92
+ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:38:17-92
 	android:name
-		ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:37:25-89
+		ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:38:25-89
 meta-data#android.accessibilityservice
-ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:39:13-41:72
+ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:40:13-42:72
 	android:resource
-		ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:41:17-69
+		ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:42:17-69
 	android:name
-		ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:40:17-60
+		ADDED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml:41:17-60
 uses-sdk
 INJECTED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml reason: use-sdk injection requested
 INJECTED from /home/prajithj/Android_Scrcpy/android-companion/app/src/main/AndroidManifest.xml

@@ -5,6 +5,8 @@ import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
@@ -15,6 +17,8 @@ class MirrorAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: MirrorAccessibilityService? = null
     }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onServiceConnected() {
         instance = this
@@ -32,51 +36,62 @@ class MirrorAccessibilityService : AccessibilityService() {
     fun handleCommand(msg: JSONObject, width: Int, height: Int) {
         val type = msg.optString("type")
         val requestId = msg.optString("requestId")
+        val maxW = (width - 1).coerceAtLeast(1).toFloat()
+        val maxH = (height - 1).coerceAtLeast(1).toFloat()
         when (type) {
             "tap" -> {
-                val x = (msg.optDouble("normX", 0.5) * width).toFloat()
-                val y = (msg.optDouble("normY", 0.5) * height).toFloat()
-                performTap(x, y)
+                val x = (msg.optDouble("normX", 0.5) * width).toFloat().coerceIn(0f, maxW)
+                val y = (msg.optDouble("normY", 0.5) * height).toFloat().coerceIn(0f, maxH)
+                mainHandler.post { performTap(x, y) }
             }
             "swipe" -> {
-                val x1 = (msg.optDouble("normX", 0.5) * width).toFloat()
-                val y1 = (msg.optDouble("normY", 0.5) * height).toFloat()
-                val x2 = (msg.optDouble("normX2", 0.5) * width).toFloat()
-                val y2 = (msg.optDouble("normY2", 0.5) * height).toFloat()
+                val x1 = (msg.optDouble("normX", 0.5) * width).toFloat().coerceIn(0f, maxW)
+                val y1 = (msg.optDouble("normY", 0.5) * height).toFloat().coerceIn(0f, maxH)
+                val x2 = (msg.optDouble("normX2", 0.5) * width).toFloat().coerceIn(0f, maxW)
+                val y2 = (msg.optDouble("normY2", 0.5) * height).toFloat().coerceIn(0f, maxH)
                 val dur = msg.optLong("duration", 250L).coerceIn(30L, 5000L)
-                performSwipe(x1, y1, x2, y2, dur)
+                mainHandler.post { performSwipe(x1, y1, x2, y2, dur) }
             }
             "key" -> {
-                when (msg.optInt("keyCode")) {
-                    4 -> performGlobalAction(GLOBAL_ACTION_BACK)
-                    3 -> performGlobalAction(GLOBAL_ACTION_HOME)
-                    187 -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+                val keyCode = msg.optInt("keyCode")
+                mainHandler.post {
+                    when (keyCode) {
+                        4 -> performGlobalAction(GLOBAL_ACTION_BACK)
+                        3 -> performGlobalAction(GLOBAL_ACTION_HOME)
+                        187 -> performGlobalAction(GLOBAL_ACTION_RECENTS)
+                    }
                 }
             }
             "text" -> {
                 val text = msg.optString("text", "")
-                val focus = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                if (focus != null) {
-                    val args = Bundle().apply {
-                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                mainHandler.post {
+                    val focus = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                    if (focus != null) {
+                        val args = Bundle().apply {
+                            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                        }
+                        focus.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
                     }
-                    focus.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
                 }
             }
             "context" -> {
-                val root = rootInActiveWindow
-                val data = JSONObject()
-                    .put("width", width)
-                    .put("height", height)
-                    .put("packageName", root?.packageName?.toString() ?: "")
-                    .put("activity", "")
-                    .put("locked", false)
-                WifiTransportClient.sendJson(JSONObject().put("requestId", requestId).put("data", data))
+                mainHandler.post {
+                    val root = rootInActiveWindow
+                    val data = JSONObject()
+                        .put("width", width)
+                        .put("height", height)
+                        .put("packageName", root?.packageName?.toString() ?: "")
+                        .put("activity", "")
+                        .put("locked", false)
+                    WifiTransportClient.sendJson(JSONObject().put("requestId", requestId).put("data", data))
+                }
             }
             "dump_ui_tree" -> {
-                val nodes = JSONArray()
-                rootInActiveWindow?.let { collectNodes(it, nodes) }
-                WifiTransportClient.sendJson(JSONObject().put("requestId", requestId).put("data", nodes))
+                mainHandler.post {
+                    val nodes = JSONArray()
+                    rootInActiveWindow?.let { collectNodes(it, nodes) }
+                    WifiTransportClient.sendJson(JSONObject().put("requestId", requestId).put("data", nodes))
+                }
             }
         }
     }

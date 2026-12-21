@@ -38,16 +38,19 @@ function equalToken(a: string, b: string): boolean {
 }
 
 export function getLanIpv4Addresses(): string[] {
-  const ips: string[] = [];
+  const preferred: string[] = [];
+  const fallback: string[] = [];
   const ifaces = os.networkInterfaces();
-  for (const entries of Object.values(ifaces)) {
+  for (const [name, entries] of Object.entries(ifaces)) {
+    const isVirtual = /^(docker|veth|br-|virbr|tun|tap|wg|tailscale|zt)/i.test(name);
     for (const entry of entries || []) {
       if (entry.family === 'IPv4' && !entry.internal) {
-        ips.push(entry.address);
+        if (isVirtual) fallback.push(entry.address);
+        else preferred.push(entry.address);
       }
     }
   }
-  return ips;
+  return preferred.length > 0 ? [...preferred, ...fallback] : fallback;
 }
 
 export function buildTaggedVideoFrame(deviceId: string, flags: number, pts: Buffer, nalu: Buffer): Buffer {
@@ -107,6 +110,9 @@ export class WifiIngestManager {
       if (req.url !== '/wifi-ingest') {
         socket.destroy();
         return;
+      }
+      if ('setNoDelay' in socket && typeof (socket as { setNoDelay?: (b: boolean) => void }).setNoDelay === 'function') {
+        (socket as { setNoDelay: (b: boolean) => void }).setNoDelay(true);
       }
       wss.handleUpgrade(req, socket, head, (ws) => this.handlePhoneConnection(ws));
     });

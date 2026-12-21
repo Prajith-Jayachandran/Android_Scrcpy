@@ -75,7 +75,7 @@ The old HTTP browser storage is separate. Export old macros before switching if 
 
 Start the mirror, unlock the phone manually and use **Check app** to inspect the foreground window. **Wake** sends an Android wake key and reports any ADB error. On Xiaomi devices reporting an input permission denial, check **USB debugging (Security settings)** in Developer options and reboot. See the [scrcpy FAQ](https://github.com/Genymobile/scrcpy/blob/v3.1/FAQ.md).
 
-For optional native live gestures, stop the mirror, select **Native live touch**, then start again. Native socket delivery does not verify that Android accepted an event. Keys, recording and replay still use ADB. Switching modes cannot grant missing Android permissions.
+For native live gestures, **Native live touch** is enabled by default in both Wired (USB `scrcpy` control socket) and Wireless (Aether Companion Accessibility) modes. You can toggle it before starting a stream if needed. Native socket delivery does not verify that Android accepted an event; keys, recording and replay still use ADB in Wired mode. Switching modes cannot grant missing Android permissions.
 
 1. Use **My macros** to save named AI-generated workflows and load earlier versions. Export creates a plaintext copy.
 2. Manual recording has been replaced by **AI / MCP Dynamic Workflows**: connect an AI client via MCP to inspect the live screen, run dynamic ADB/UI commands (`ai_goal`, `adb_action`), or push validated workflows (`create_macro_workflow`) with a **30-second pre-playback countdown** (with **Run Now** / **Cancel** controls).
@@ -87,13 +87,24 @@ For optional native live gestures, stop the mirror, select **Native live touch**
 
 Aether Mirror supports **both** transports side-by-side. Immediately after signing in, a **Choose Connection Mode** popup lets you select your preferred mode, and you can switch anytime using the **Connection Mode** dropdown in the sidebar:
 - **Wired (USB):** Full ADB + `scrcpy-server.jar` pipeline with **Start Mirror / Stop Stream**, **Native live touch**, `adb_run`, root inspection, and APK/media sideloading.
-- **Wireless (Wi-Fi / Mobile Hotspot — No Developer Options Needed):** Uses the **Aether Companion** Android app (`android-companion/`) over TLS 1.3 (`port 3443`) with `MediaProjection` (full physical screen dimensions via `WindowMetrics`/`getRealMetrics`), `MediaCodec` H.264, `AudioPlaybackCapture`, and `AccessibilityService`—no USB cable or Wireless Debugging toggle required. Click **Pair QR**, scan the QR code, and grant screen capture; streaming starts automatically, and **Disconnect Phone** cleanly removes that device from the active list.
+- **Wireless (Wi-Fi / Mobile Hotspot — No Developer Options Needed):** Uses the **Aether Companion** Android app (`android-companion/`) over TLS 1.3 (`port 3443`) with `MediaProjection` (full physical screen dimensions via `WindowMetrics`/`getRealMetrics`), low-latency zero-B-frame `MediaCodec` H.264 with automatic encoder profile fallbacks, `AudioPlaybackCapture`, and `AccessibilityService`—no USB cable or Wireless Debugging toggle required. Click **Pair QR**, scan the QR code, and grant screen capture; streaming starts automatically, and **Disconnect Phone** cleanly removes that device from the active list.
 
 #### Building & Installing the Android Companion APK
 > **Note:** The `android-companion/` Kotlin project is included as source (with the Aether Mirror launcher icon and dark glass UI) and can be compiled into an APK on your own machine with **Android Studio** or **Android SDK 34 + Gradle**:
 1. Open `/path/to/Android_Scrcpy/android-companion` in **Android Studio** (or run `gradle assembleRelease` / `assembleDebug` with `ANDROID_HOME` configured; release builds sign with `~/.aether-mirror/aether-companion-release.jks` when present).
 2. Install `app-release.apk` (or `app-debug.apk`) on your phone.
-3. On your phone, open **Aether Companion**, tap **Enable Touch Control (Accessibility)** once in Android Settings, then choose **Wireless (Wi-Fi)** in Aether Mirror, click **Pair QR**, and scan the QR code.
+3. Open **Aether Companion** and enable **Touch Control (Accessibility)** (steps below), then choose **Wireless (Wi-Fi)** in Aether Mirror, click **Pair QR**, and scan the QR code.
+
+#### Enabling Touch Control (Accessibility) Safely on Android 13 / 14 / 15
+> **Don't worry about Android's "Restricted setting" warning:** Android 13+ automatically blocks Accessibility toggles for *all* sideloaded APKs (apps not installed from Google Play) as a generic OS precaution—it does **not** mean Aether Companion is malicious. In Aether Companion, `MirrorAccessibilityService` is bound only by Android's `BIND_ACCESSIBILITY_SERVICE`, stays **100% local** between your phone and your own PC over a certificate-pinned TLS 1.3 LAN/Hotspot connection, and only injects taps, swipes, or navigation keys when you click/type in the mirror or trigger a local MCP action.
+
+1. In **Aether Companion**, tap **Enable Touch Control (Accessibility)** (or open **Settings → Accessibility → Downloaded apps**).
+2. Tap **Aether Companion** and try turning the toggle **ON**.
+   - If Android shows **"Restricted setting — For your security, this setting is currently unavailable"**, tap **OK**.
+   - Open **Settings → Apps → App management → Aether Companion** (the **App info** page).
+   - Tap the **⋮ (three dots)** in the top-right corner *(note: the three dots appear only after you attempt step 2 first)* and select **Allow restricted settings**, then confirm with your fingerprint or PIN.
+3. Return to **Settings → Accessibility → Downloaded apps → Aether Companion**, turn the toggle **ON**, and tap **Allow**.
+4. *(Recommended on ColorOS / OPPO / Realme / OnePlus / Xiaomi)* In **App info → Battery usage**, enable **Allow background activity** and allow **Notifications** so the OS does not throttle the wireless stream when you switch apps.
 
 ### 🛡️ Root Detection & App Data Allowlist
 

@@ -79,7 +79,7 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
   const [mcpCopied, setMcpCopied] = useState(false);
   const [wifiPairingOpen, setWifiPairingOpen] = useState(false);
   const [wifiPairingInfo, setWifiPairingInfo] = useState<WifiPairingPayload | null>(null);
-  const [connectionMode, setConnectionMode] = useState<'wired' | 'wireless'>('wired');
+  const [connectionMode, setConnectionMode] = useState<'all' | 'wired' | 'wireless'>('all');
   const [showModePicker, setShowModePicker] = useState<boolean>(true);
 
   // Feature #3: Context-Aware Game Detection State
@@ -588,14 +588,14 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
                 isWireless: true,
               };
               setDevices((prev) => prev.some((d) => d.id === msg.deviceId) ? prev : [...prev, pairedDevice]);
-              setConnectionMode('wireless');
+              setConnectionMode((prev) => (prev === 'wired' ? 'all' : prev));
               setWifiPairingOpen(false);
               setSelectedDeviceId(msg.deviceId);
               if (wsRef.current?.readyState === WebSocket.OPEN) {
                 wsRef.current.send(JSON.stringify({
                   type: 'start-stream',
                   deviceId: msg.deviceId,
-                  nativeTouch: !!nativeTouch[msg.deviceId],
+                  nativeTouch: nativeTouch[msg.deviceId] ?? true,
                 }));
               }
             }
@@ -737,7 +737,7 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
         JSON.stringify({
           type: 'start-stream',
           deviceId: devId,
-          nativeTouch: !!nativeTouch[devId],
+          nativeTouch: nativeTouch[devId] ?? true,
         })
       );
     },
@@ -825,6 +825,7 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
           JSON.stringify({
             type: 'start-stream',
             deviceId: targetId,
+            nativeTouch: nativeTouch[targetId] ?? true,
           })
         );
       }
@@ -969,8 +970,10 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
           connectionMode={connectionMode}
           onConnectionModeChange={(mode) => {
             setConnectionMode(mode);
-            const match = devices.find((d) => (mode === 'wireless' ? !!d.isWireless : !d.isWireless));
-            if (match) setSelectedDeviceId(match.id);
+            if (mode !== 'all') {
+              const match = devices.find((d) => (mode === 'wireless' ? !!d.isWireless : !d.isWireless));
+              if (match) setSelectedDeviceId(match.id);
+            }
           }}
           devices={devices}
           selectedDeviceId={selectedDeviceId}
@@ -979,7 +982,7 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
           onRefresh={handleManualRefresh}
           isScanning={isScanning}
           isStreaming={isStreaming}
-          nativeTouch={!!nativeTouch[selectedDeviceId]}
+          nativeTouch={nativeTouch[selectedDeviceId] ?? true}
           onNativeTouchChange={enabled => setNativeTouch(prev => ({...prev,[selectedDeviceId]:enabled}))}
           appCheck={appCheck?.id === selectedDeviceId ? appCheck.message : null}
           onCheckApp={async () => {
@@ -1030,35 +1033,57 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
                   Select how you want to mirror and control your Android device. You can switch anytime from the sidebar dropdown.
                 </p>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-3">
                 <button
                   type="button"
                   onClick={() => {
-                    setConnectionMode('wired');
+                    setConnectionMode('all');
                     setShowModePicker(false);
                   }}
-                  className="flex flex-col items-center gap-2 p-4 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-100 transition-all"
+                  className="flex items-center justify-between p-4 rounded-xl bg-gradient-to-r from-indigo-500/20 to-cyan-500/20 hover:from-indigo-500/30 hover:to-cyan-500/30 border border-cyan-400/40 text-white transition-all"
                 >
-                  <Usb className="w-6 h-6 text-indigo-300" />
-                  <span className="text-xs font-bold">Wired (USB)</span>
-                  <span className="text-[10px] text-slate-400 text-center">ADB · Start/Stop Mirror · Root &amp; MCP</span>
+                  <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-1 text-cyan-300">
+                      <Usb className="w-5 h-5" />
+                      <Wifi className="w-5 h-5" />
+                    </div>
+                    <div className="text-left">
+                      <div className="text-xs font-bold">All (Wired + Wireless)</div>
+                      <div className="text-[10px] text-slate-300">Connect USB and Wi-Fi phones simultaneously</div>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-200 border border-cyan-400/30">Recommended</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConnectionMode('wireless');
-                    setShowModePicker(false);
-                    setWifiPairingOpen(true);
-                    if (wsRef.current?.readyState === WebSocket.OPEN) {
-                      wsRef.current.send(JSON.stringify({ type: 'create-wifi-pairing' }));
-                    }
-                  }}
-                  className="flex flex-col items-center gap-2 p-4 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-100 transition-all"
-                >
-                  <Wifi className="w-6 h-6 text-cyan-300" />
-                  <span className="text-xs font-bold">Wireless (Wi-Fi)</span>
-                  <span className="text-[10px] text-slate-400 text-center">QR Pairing · No Developer Options</span>
-                </button>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConnectionMode('wired');
+                      setShowModePicker(false);
+                    }}
+                    className="flex flex-col items-center gap-2 p-4 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-100 transition-all"
+                  >
+                    <Usb className="w-6 h-6 text-indigo-300" />
+                    <span className="text-xs font-bold">Wired (USB)</span>
+                    <span className="text-[10px] text-slate-400 text-center">ADB · Start/Stop Mirror · Root &amp; MCP</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConnectionMode('wireless');
+                      setShowModePicker(false);
+                      setWifiPairingOpen(true);
+                      if (wsRef.current?.readyState === WebSocket.OPEN) {
+                        wsRef.current.send(JSON.stringify({ type: 'create-wifi-pairing' }));
+                      }
+                    }}
+                    className="flex flex-col items-center gap-2 p-4 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-100 transition-all"
+                  >
+                    <Wifi className="w-6 h-6 text-cyan-300" />
+                    <span className="text-xs font-bold">Wireless (Wi-Fi)</span>
+                    <span className="text-[10px] text-slate-400 text-center">QR Pairing · No Developer Options</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1133,9 +1158,11 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
         <div className="flex-1 flex items-center justify-center w-full overflow-y-auto no-scrollbar">
           {devices.length === 0 ? (
             <div className="text-center text-slate-500 text-xs">
-              {connectionMode === 'wireless'
-                ? 'Click Pair QR to connect a phone over Wi-Fi / Hotspot.'
-                : 'Connect a device via USB to start mirroring.'}
+              {connectionMode === 'all'
+                ? 'Connect a USB device or click Pair QR for Wi-Fi / Hotspot.'
+                : connectionMode === 'wireless'
+                  ? 'Click Pair QR to connect a phone over Wi-Fi / Hotspot.'
+                  : 'Connect a device via USB to start mirroring.'}
             </div>
           ) : viewMode === 'split' ? (
             // Side-by-Side (2 Active at a time in parallel)

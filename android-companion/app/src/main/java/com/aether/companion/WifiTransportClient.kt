@@ -45,6 +45,8 @@ object WifiTransportClient {
 
     @Volatile var pendingStartAudio: Boolean? = null
         private set
+    @Volatile var streamRequested: Boolean = false
+        private set
 
     private val deviceUuid: String = Build.MODEL.replace(Regex("[^A-Za-z0-9._-]"), "_") + "-" +
         UUID.randomUUID().toString().take(8)
@@ -52,9 +54,9 @@ object WifiTransportClient {
     fun setListener(l: ControlListener?) {
         listener = l
         val audio = pendingStartAudio
-        if (l != null && audio != null) {
+        if (l != null && (audio != null || streamRequested)) {
             pendingStartAudio = null
-            l.onStartStream(audio)
+            l.onStartStream(audio ?: false)
         }
     }
 
@@ -114,7 +116,7 @@ object WifiTransportClient {
         val client = OkHttpClient.Builder()
             .sslSocketFactory(ssl.socketFactory, trustManager)
             .hostnameVerifier { _, _ -> true }
-            .connectTimeout(6, TimeUnit.SECONDS)
+            .connectTimeout(2500, TimeUnit.MILLISECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .pingInterval(15, TimeUnit.SECONDS)
             .build()
@@ -145,6 +147,7 @@ object WifiTransportClient {
                     }
                     "start-stream" -> {
                         isConnecting = false
+                        streamRequested = true
                         val audio = msg.optBoolean("audio", false)
                         if (listener != null) {
                             listener?.onStartStream(audio)
@@ -156,6 +159,7 @@ object WifiTransportClient {
                     }
                     "stop-stream" -> {
                         pendingStartAudio = null
+                        streamRequested = false
                         isStreaming = false
                         lastStatus = "Paired ($ip) • Stream Paused"
                         listener?.onStopStream()
@@ -173,7 +177,8 @@ object WifiTransportClient {
                 isConnecting = false
                 isConnected = false
                 isStreaming = false
-                lastStatus = "Failed ($ip:$port): ${t.message ?: "Connection error"}"
+                val detail = t.message ?: "Connection error"
+                lastStatus = "Cannot reach PC ($ip:$port). Ensure phone is on the same Wi-Fi / Hotspot (not Mobile Data). [$detail]"
                 listener?.onConnectionState(false, lastStatus)
                 observer?.onStateChanged(false, false, false, lastStatus)
             }
@@ -193,13 +198,20 @@ object WifiTransportClient {
         socket?.send(obj.toString())
     }
 
-    fun sendVideoFrame(flags: Byte, ptsMicros: Long, nalu: ByteArray) {
+    fun sendVideoFrame(flags: Byte, ptsMicros: Long, nalu: ByteArray): Boolean {
+        val ws = socket ?: return false
+        val isKey = (flags.toInt() and 0x01) != 0
+        val isConfig = (flags.toInt() and 0x02) != 0
+        val queued = ws.queueSize()
+        // Only drop delta frames if WebSocket queue is severely congested (>1.5 MB) to avoid breaking H.264 GOPs
+        if (!isConfig && !isKey && queued > 1_500_000L) return false
+
         val buf = ByteBuffer.allocate(10 + nalu.size).order(ByteOrder.BIG_ENDIAN)
         buf.put(0x01)
         buf.put(flags)
         buf.putLong(ptsMicros)
         buf.put(nalu)
-        socket?.send(buf.array().toByteString())
+        return ws.send(buf.array().toByteString())
     }
 
     fun sendAudioFrame(ptsMicros: Long, pcm: ByteArray) {
@@ -221,6 +233,8 @@ object WifiTransportClient {
         isConnecting = false
         isConnected = false
         isStreaming = false
+        streamRequested = false
+        pendingStartAudio = null
         socket?.close(1000, "Client closed")
         socket = null
         if (!silent) {

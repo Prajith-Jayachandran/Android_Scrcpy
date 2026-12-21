@@ -97,7 +97,7 @@ export function useMultiWebCodecs() {
               canvas.width = frame.displayWidth;
               canvas.height = frame.displayHeight;
             }
-            const ctx = canvas.getContext('2d');
+            const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
             if (ctx) {
               ctx.drawImage(frame, 0, 0);
             }

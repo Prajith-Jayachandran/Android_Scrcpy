@@ -5,8 +5,8 @@ import { DeviceInfo } from '../lib/types';
 import { Smartphone, RefreshCw, Play, Square, CheckCircle, AlertTriangle, XCircle, Usb, Plus, ShieldAlert, Lock, Wifi } from 'lucide-react';
 
 interface DeviceManagerProps {
-  connectionMode: 'wired' | 'wireless';
-  onConnectionModeChange: (mode: 'wired' | 'wireless') => void;
+  connectionMode: 'all' | 'wired' | 'wireless';
+  onConnectionModeChange: (mode: 'all' | 'wired' | 'wireless') => void;
   nativeTouch: boolean;
   onNativeTouchChange: (enabled: boolean) => void;
   onCheckApp: () => void;
@@ -42,7 +42,10 @@ export const DeviceManager: React.FC<DeviceManagerProps> = ({
   onUpdateRootAllowlist,
   onOpenWifiPairing,
 }) => {
-  const modeDevices = devices.filter((d) => (connectionMode === 'wireless' ? !!d.isWireless : !d.isWireless));
+  const modeDevices =
+    connectionMode === 'all'
+      ? devices
+      : devices.filter((d) => (connectionMode === 'wireless' ? !!d.isWireless : !d.isWireless));
   const selectedDevice = modeDevices.find((d) => d.id === selectedDeviceId) || devices.find((d) => d.id === selectedDeviceId);
   const [pkgInput, setPkgInput] = useState('');
 
@@ -58,16 +61,24 @@ export const DeviceManager: React.FC<DeviceManagerProps> = ({
           </div>
           <div className="min-w-0">
             <h2 className="text-xs font-bold tracking-wider uppercase text-slate-200 truncate">
-              {connectionMode === 'wireless' ? 'Wi-Fi Hardware Link' : 'USB Hardware Link'}
+              {connectionMode === 'all'
+                ? 'Hybrid Hardware Link'
+                : connectionMode === 'wireless'
+                  ? 'Wi-Fi Hardware Link'
+                  : 'USB Hardware Link'}
             </h2>
             <p className="text-[10px] text-slate-400 truncate">
-              {connectionMode === 'wireless' ? 'Wireless Companion Bridge' : 'Multi-Device USB Bridge'}
+              {connectionMode === 'all'
+                ? 'USB + Wireless Bridge'
+                : connectionMode === 'wireless'
+                  ? 'Wireless Companion Bridge'
+                  : 'Multi-Device USB Bridge'}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {connectionMode === 'wireless' && onOpenWifiPairing && (
+          {(connectionMode === 'wireless' || connectionMode === 'all') && onOpenWifiPairing && (
             <button
               type="button"
               onClick={onOpenWifiPairing}
@@ -78,7 +89,7 @@ export const DeviceManager: React.FC<DeviceManagerProps> = ({
               <span>Pair QR</span>
             </button>
           )}
-          {connectionMode === 'wired' && (
+          {(connectionMode === 'wired' || connectionMode === 'all') && (
             <button
               onClick={onRefresh}
               disabled={isScanning}
@@ -91,14 +102,15 @@ export const DeviceManager: React.FC<DeviceManagerProps> = ({
         </div>
       </div>
 
-      {/* Mode Switcher Dropdown (Wired vs Wireless) */}
+      {/* Mode Switcher Dropdown (All / Wired / Wireless) */}
       <div className="flex items-center justify-between gap-2 bg-slate-950/60 border border-white/10 rounded-xl px-3 py-2">
         <span className="text-[11px] font-semibold text-slate-300 whitespace-nowrap">Connection Mode</span>
         <select
           value={connectionMode}
-          onChange={(e) => onConnectionModeChange(e.target.value as 'wired' | 'wireless')}
+          onChange={(e) => onConnectionModeChange(e.target.value as 'all' | 'wired' | 'wireless')}
           className="bg-slate-900 border border-slate-700/80 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-cyan-200 outline-none focus:border-cyan-400 cursor-pointer"
         >
+          <option value="all">All (Wired + Wireless)</option>
           <option value="wired">Wired (USB)</option>
           <option value="wireless">Wireless (Wi-Fi / Hotspot)</option>
         </select>
@@ -115,7 +127,11 @@ export const DeviceManager: React.FC<DeviceManagerProps> = ({
           >
             {modeDevices.length === 0 ? (
               <option value="">
-                {connectionMode === 'wireless' ? 'No wireless phones paired' : 'No USB devices connected'}
+                {connectionMode === 'all'
+                  ? 'No USB or wireless devices connected'
+                  : connectionMode === 'wireless'
+                    ? 'No wireless phones paired'
+                    : 'No USB devices connected'}
               </option>
             ) : (
               modeDevices.map((device, index) => {
@@ -125,10 +141,11 @@ export const DeviceManager: React.FC<DeviceManagerProps> = ({
                   (device.status === 'unauthorized' ? `Device (${device.id.substring(0, 8)})` : 'Android Device');
                 const isMirroring = streamingDeviceIds.has(device.id);
                 const isSelected = device.id === selectedDeviceId;
+                const transportTag = connectionMode === 'all' ? (device.isWireless ? ' [Wi-Fi]' : ' [USB]') : '';
 
                 return (
                   <option key={device.id} value={device.id} className="bg-slate-900 text-slate-100 py-1">
-                    Tab #{index + 1}: {brand} {device.status === 'unauthorized' ? '⚠️ (Unauthorized)' : isMirroring ? '🟢 (Mirroring)' : isSelected ? '🔵 (Selected)' : '⚪ (Ready)'}
+                    Tab #{index + 1}: {brand}{transportTag} {device.status === 'unauthorized' ? '⚠️ (Unauthorized)' : isMirroring ? '🟢 (Mirroring)' : isSelected ? '🔵 (Selected)' : '⚪ (Ready)'}
                   </option>
                 );
               })
@@ -185,7 +202,13 @@ export const DeviceManager: React.FC<DeviceManagerProps> = ({
             )
           ) : (
             <div className="inline-flex items-center gap-1.5 text-slate-500 bg-slate-900/40 px-3 py-1 rounded-full text-[11px]">
-              <span>{connectionMode === 'wireless' ? 'Click Pair QR to connect via Wi-Fi...' : 'Waiting for USB connection...'}</span>
+              <span>
+                {connectionMode === 'all'
+                  ? 'Connect USB or click Pair QR for Wi-Fi...'
+                  : connectionMode === 'wireless'
+                    ? 'Click Pair QR to connect via Wi-Fi...'
+                    : 'Waiting for USB connection...'}
+              </span>
             </div>
           )}
         </div>
@@ -253,8 +276,8 @@ export const DeviceManager: React.FC<DeviceManagerProps> = ({
         )}
       </div>
 
-      {/* Streaming Action Controls (Wired USB mode only, hidden when no USB devices) */}
-      {connectionMode === 'wired' && modeDevices.length > 0 && (
+      {/* Streaming Action Controls (Shown when selected device is a Wired USB phone) */}
+      {selectedDevice && !selectedDevice.isWireless && modeDevices.length > 0 && (
         <div className="grid grid-cols-2 gap-2.5 pt-1">
         <button
           onClick={onStartStream}
