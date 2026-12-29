@@ -109,8 +109,9 @@ export function gateway(port: number, dev: boolean, adb: AdbManager,
     if (!localRequest(req,host,post)) return json(res,403,{});
     try {
       if (post && url === '/secure/unlock' && req.headers['content-type'] === 'application/json') {
-        const {username, password} = JSON.parse((await read(req,4096)).toString());
-        const result = await access.unlock(username,password);
+        const {username, password, mode} = JSON.parse((await read(req,4096)).toString());
+        if (mode !== 'mirror' && mode !== 're') return json(res,400,{});
+        const result = await access.unlock(username,password,mode);
         return json(res,result ? 200 : 401,result || {});
       }
       if (post && url === '/secure/mcp-token' && req.headers['content-type'] === 'application/json') {
@@ -150,6 +151,9 @@ export function gateway(port: number, dev: boolean, adb: AdbManager,
         extra !== undefined || !ticket || !session?.pair(ticket)) {
       socket.destroy();
       return;
+    }
+    if ('setNoDelay' in socket && typeof (socket as { setNoDelay?: (b: boolean) => void }).setNoDelay === 'function') {
+      (socket as { setNoDelay: (b: boolean) => void }).setNoDelay(true);
     }
     wss.handleUpgrade(req,socket,head,client => {
       (client as Client).access = session;

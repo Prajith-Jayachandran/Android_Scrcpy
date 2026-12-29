@@ -276,7 +276,7 @@ export const DeviceManager: React.FC<DeviceManagerProps> = ({
         )}
       </div>
 
-      {/* Streaming Action Controls (Shown when selected device is a Wired USB phone) */}
+      {/* Streaming Action Controls (Shown ONLY when selected device is a Wired USB phone) */}
       {selectedDevice && !selectedDevice.isWireless && modeDevices.length > 0 && (
         <div className="grid grid-cols-2 gap-2.5 pt-1">
         <button

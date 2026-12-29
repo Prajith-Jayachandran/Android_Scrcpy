@@ -119,7 +119,7 @@ export const NewUsbDeviceModal: React.FC<NewUsbDeviceModalProps> = ({
         <p className="text-xs text-slate-300 leading-relaxed">
           {device.status === 'device' ? (
             <>
-              Connects <strong className="text-indigo-300">Tab #{targetTabNumber}: {brand}</strong> to the tool and immediately begins low-latency hardware 60 FPS mirroring.
+              Connects <strong className="text-indigo-300">Tab #{targetTabNumber}: {brand}</strong> to the tool and immediately begins USB mirroring.
             </>
           ) : (
             <>

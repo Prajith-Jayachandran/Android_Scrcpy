@@ -3,13 +3,15 @@
 @tailwind utilities;
 
 :root {
-  --background: #04060c;
+  --background: #040305;
   --foreground: #f8fafc;
+  --crimson: #e11d48;
+  --crimson-bright: #fb7185;
 }
 
 body {
   color: var(--foreground);
-  background: var(--background);
+  background: radial-gradient(circle at 50% 0%, #12060a 0%, #040305 65%);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
   overflow: hidden;
   height: 100vh;
@@ -17,7 +19,7 @@ body {
   user-select: none;
 }
 
-/* Custom subtle scrollbars */
+/* Custom crimson-tinted scrollbars */
 ::-webkit-scrollbar {
   width: 5px;
   height: 5px;
@@ -26,75 +28,194 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(225, 29, 72, 0.28);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: rgba(244, 63, 94, 0.5);
 }
 
-/* High-Performance Ultra-Realistic Glassmorphism */
+/* Black + Crimson Glassmorphic & Neomorphic Hybrid */
 .ultra-glass {
-  background: linear-gradient(145deg, rgba(17, 24, 39, 0.75) 0%, rgba(10, 15, 29, 0.85) 100%);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 
-    0 20px 40px -10px rgba(0, 0, 0, 0.7),
-    inset 0 1px 1px 0 rgba(255, 255, 255, 0.15),
-    inset 0 -1px 2px 0 rgba(0, 0, 0, 0.4);
+  background: linear-gradient(155deg, rgba(16, 9, 12, 0.84) 0%, rgba(6, 4, 6, 0.94) 100%);
+  backdrop-filter: blur(18px) saturate(135%);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
+  border: 1px solid rgba(244, 63, 94, 0.16);
+  box-shadow:
+    0 22px 48px -12px rgba(0, 0, 0, 0.92),
+    inset 1px 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 -1px 2px rgba(225, 29, 72, 0.14);
 }
 
 .ultra-glass-card {
-  background: linear-gradient(145deg, rgba(30, 41, 59, 0.35) 0%, rgba(15, 23, 42, 0.5) 100%);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: 
-    0 10px 25px -5px rgba(0, 0, 0, 0.45),
-    inset 0 1px 1px 0 rgba(255, 255, 255, 0.12);
-  transition: border-color 0.2s ease, transform 0.2s ease;
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(145deg, rgba(22, 11, 15, 0.72) 0%, rgba(8, 5, 7, 0.88) 100%);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  border: 1px solid rgba(244, 63, 94, 0.2);
+  box-shadow:
+    0 14px 32px -8px rgba(0, 0, 0, 0.88),
+    0 0 24px -10px rgba(225, 29, 72, 0.22),
+    inset 1px 1px 0 rgba(255, 255, 255, 0.07),
+    inset -2px -2px 6px rgba(0, 0, 0, 0.7);
+  transition: border-color 0.22s ease, transform 0.22s ease, box-shadow 0.22s ease;
+}
+
+.ultra-glass-card::after {
+  content: '';
+  position: absolute;
+  inset: -40%;
+  background: linear-gradient(
+    115deg,
+    transparent 38%,
+    rgba(244, 63, 94, 0.1) 48%,
+    rgba(255, 255, 255, 0.06) 50%,
+    transparent 62%
+  );
+  transform: translateX(-60%) rotate(6deg);
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
 }
 
 .ultra-glass-card:hover {
-  border-color: rgba(129, 140, 248, 0.3);
-  box-shadow: 
-    0 14px 30px -5px rgba(99, 102, 241, 0.15),
-    inset 0 1px 1px 0 rgba(255, 255, 255, 0.2);
+  border-color: rgba(251, 113, 133, 0.48);
+  box-shadow:
+    0 18px 40px -8px rgba(0, 0, 0, 0.94),
+    0 0 32px -6px rgba(225, 29, 72, 0.32),
+    inset 1px 1px 0 rgba(255, 255, 255, 0.12);
 }
 
-/* 3D Chamfered Hardware Buttons */
+.ultra-glass-card:hover::after {
+  transform: translateX(65%) rotate(6deg);
+}
+
+/* Recessed Neomorphic Well (Inputs, Terminal, Telemetry) */
+.neo-well {
+  background: linear-gradient(160deg, rgba(5, 3, 5, 0.95) 0%, rgba(12, 7, 10, 0.9) 100%);
+  border: 1px solid rgba(244, 63, 94, 0.16);
+  box-shadow:
+    inset 3px 3px 10px rgba(0, 0, 0, 0.92),
+    inset -1px -1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* 3D Holographic Card Depth */
+.holo-3d-card {
+  transform-style: preserve-3d;
+  transform: perspective(1200px) translateZ(0);
+}
+
+.holo-3d-card:hover {
+  transform: perspective(1200px) translateY(-2px) rotateX(1.5deg);
+}
+
+/* 3D Sculpted Crimson-Obsidian Hardware Buttons */
 .btn-3d-hardware {
-  background: linear-gradient(180deg, rgba(30, 41, 59, 0.8) 0%, rgba(15, 23, 42, 0.95) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 
-    0 3px 8px rgba(0, 0, 0, 0.4),
-    inset 0 1px 1px rgba(255, 255, 255, 0.2),
-    inset 0 -2px 3px rgba(0, 0, 0, 0.6);
-  transition: all 0.15s ease;
+  background: linear-gradient(180deg, rgba(28, 13, 18, 0.9) 0%, rgba(11, 6, 8, 0.98) 100%);
+  border: 1px solid rgba(244, 63, 94, 0.24);
+  box-shadow:
+    0 5px 12px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.85);
+  transition: all 0.16s ease;
 }
 
 .btn-3d-hardware:hover:not(:disabled) {
-  background: linear-gradient(180deg, rgba(51, 65, 85, 0.9) 0%, rgba(30, 41, 59, 1) 100%);
-  border-color: rgba(168, 85, 247, 0.5);
-  box-shadow: 
-    0 5px 14px rgba(129, 140, 248, 0.25),
-    inset 0 1px 1px rgba(255, 255, 255, 0.3);
+  background: linear-gradient(180deg, rgba(48, 16, 24, 0.95) 0%, rgba(18, 8, 12, 1) 100%);
+  border-color: rgba(251, 113, 133, 0.6);
+  box-shadow:
+    0 6px 18px rgba(225, 29, 72, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
   transform: translateY(-1px);
 }
 
 .btn-3d-hardware:active:not(:disabled) {
   transform: translateY(1px);
-  box-shadow: 
-    0 1px 2px rgba(0, 0, 0, 0.5),
-    inset 0 2px 4px rgba(0, 0, 0, 0.8);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.8),
+    inset 0 3px 6px rgba(0, 0, 0, 0.95);
 }
 
-/* 3D Titanium Phone Bezel & Shadow */
+/* 3D Titanium-Crimson Phone Bezel & Shadow */
 .chassis-titanium-3d {
-  box-shadow: 
-    0 35px 80px -15px rgba(0, 0, 0, 0.95),
-    0 0 40px -10px rgba(99, 102, 241, 0.2),
-    inset 0 1px 2px rgba(255, 255, 255, 0.35),
-    inset 0 -2px 4px rgba(0, 0, 0, 0.9);
+  box-shadow:
+    0 35px 90px -15px rgba(0, 0, 0, 0.98),
+    0 0 46px -8px rgba(225, 29, 72, 0.28),
+    inset 0 1px 2px rgba(255, 255, 255, 0.28),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.95);
+}
+
+/* GPU-Only Holographic Micro-Glitch (Titles & Badges) */
+@keyframes aether-glitch-skew {
+  0%, 92%, 100% {
+    transform: translate3d(0, 0, 0);
+    text-shadow: 0 0 14px rgba(225, 29, 72, 0.45);
+  }
+  93% {
+    transform: translate3d(-1.5px, 0, 0);
+    text-shadow: 2px 0 rgba(244, 63, 94, 0.85), -2px 0 rgba(255, 255, 255, 0.45);
+  }
+  95% {
+    transform: translate3d(1.5px, 0, 0);
+    text-shadow: -2px 0 rgba(225, 29, 72, 0.9), 2px 0 rgba(251, 113, 133, 0.5);
+  }
+  97% {
+    transform: translate3d(0, 0, 0);
+    text-shadow: 0 0 18px rgba(244, 63, 94, 0.65);
+  }
+}
+
+.glitch-title {
+  animation: aether-glitch-skew 6.5s infinite;
+}
+
+.glitch-title:hover {
+  animation-duration: 0.9s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glitch-title,
+  .ultra-glass-card::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Scoped Streaming Performance Mode (active only while >=1 USB/Wi-Fi stream is running) */
+.streaming-perf-active .ultra-glass,
+.streaming-perf-active .ultra-glass-card,
+.streaming-perf-active [class*="backdrop-blur"] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.streaming-perf-active .ultra-glass {
+  background: #090507 !important;
+}
+
+.streaming-perf-active .ultra-glass-card {
+  background: #10080b !important;
+  transition: none !important;
+}
+
+.streaming-perf-active .ultra-glass-card::after {
+  display: none !important;
+  animation: none !important;
+  transition: none !important;
+}
+
+.streaming-perf-active .glitch-title,
+.streaming-perf-active .streaming-decor-pulse {
+  animation: none !important;
+  text-shadow: none !important;
+}
+
+.streaming-perf-active .streaming-glare-overlay {
+  display: none !important;
+  mix-blend-mode: normal !important;
+}
+
+.streaming-perf-active .streaming-video-canvas {
+  contain: layout paint;
+  isolation: isolate;
 }

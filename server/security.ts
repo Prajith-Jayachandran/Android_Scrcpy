@@ -42,6 +42,11 @@ export function localRequest(req: IncomingMessage, host: string, requireOrigin: 
     ((!requireOrigin && origin === undefined) || origin === 'https://' + host);
 }
 
+const MIRROR_ONLY_ACTIONS = new Set([
+  'get-devices', 'ping', 'start-stream', 'stop-stream', 'create-wifi-pairing', 'request-recovery',
+  'tap', 'swipe', 'key', 'text', 'cancel-input', 'activity', 'lock',
+]);
+
 export class DashboardSession {
   private readonly commandKey = derive(randomBytes(32), 'commands');
   private readonly bearer = token();
@@ -53,11 +58,19 @@ export class DashboardSession {
   private readonly mcpTokens = new Map<string, { token: string; expiresAt: number }>();
   readonly devices = new Set<string>();
 
-  constructor(private readonly vault: Buffer) {}
+  constructor(private readonly vault: Buffer, public readonly mirrorOnly = false) {}
 
   credentials() {
-    return { ticket: this.ticket, bearer: this.bearer, command: this.commandKey.toString('base64'),
-      vault: this.vault.toString('base64') };
+    return {
+      ticket: this.ticket,
+      bearer: this.mirrorOnly ? '' : this.bearer,
+      command: this.commandKey.toString('base64'),
+      vault: this.mirrorOnly ? '' : this.vault.toString('base64'),
+    };
+  }
+
+  canPerform(action: string) {
+    return !this.mirrorOnly || MIRROR_ONLY_ACTIONS.has(action);
   }
 
   valid(now = Date.now()) {
@@ -72,12 +85,12 @@ export class DashboardSession {
   }
 
   authorized(header?: string) {
-    return this.valid() && !this.ticket && !!header && equal(header, 'Bearer ' + this.bearer);
+    return !this.mirrorOnly && this.valid() && !this.ticket && !!header && equal(header, 'Bearer ' + this.bearer);
   }
 
   /** Issues or rotates a per-device random MCP token with automatic TTL rotation. */
   issueMcpToken(deviceId: string, forceRotate = false, now = Date.now()) {
-    if (!this.valid(now) || this.ticket || !deviceId || !/^[\w.-]{1,200}$/.test(deviceId)) {
+    if (this.mirrorOnly || !this.valid(now) || this.ticket || !deviceId || !/^[\w.-]{1,200}$/.test(deviceId)) {
       throw Error('Invalid session or device');
     }
     const existing = this.mcpTokens.get(deviceId);
@@ -90,12 +103,13 @@ export class DashboardSession {
   }
 
   resetMcpToken(deviceId: string, now = Date.now()) {
+    if (this.mirrorOnly) throw Error('MCP disabled in mirror-only session');
     this.mcpTokens.delete(deviceId);
     return this.issueMcpToken(deviceId, true, now);
   }
 
   authorizeMcp(header?: string, now = Date.now()): { ok: boolean; deviceId?: string } {
-    if (!this.valid(now) || this.ticket || !header?.startsWith('Bearer ')) return { ok: false };
+    if (this.mirrorOnly || !this.valid(now) || this.ticket || !header?.startsWith('Bearer ')) return { ok: false };
     const provided = header.slice(7);
     if (!provided) return { ok: false };
     for (const [deviceId, entry] of this.mcpTokens.entries()) {
@@ -182,8 +196,8 @@ export class Access {
     } catch { console.warn('Security event storage unavailable'); }
   }
 
-  async unlock(username: string, password: string) {
-    if (this.busy || Date.now() < this.retryAt || this.current?.valid()) return;
+  async unlock(username: string, password: string, mode: 'mirror' | 're' = 're') {
+    if (this.busy || Date.now() < this.retryAt || this.current?.valid() || (mode !== 'mirror' && mode !== 're')) return;
     this.busy = true;
     try {
       if (typeof username !== 'string' || !/^[a-zA-Z0-9._-]{3,64}$/.test(username) ||
@@ -191,17 +205,35 @@ export class Access {
       const create = this.firstRun;
       const record = create ? null : JSON.parse(fs.readFileSync(this.account,'utf8'));
       const salt = create ? randomBytes(16) : Buffer.from(record.salt,'base64');
-      const passwordHash = createHash('sha512').update(salt).update(username).update('\0').update(password).digest('base64');
+      if (salt.length !== 16) return;
       const root = await hashRaw(password,{algorithm:2,memoryCost:65536,timeCost:3,parallelism:1,outputLen:32,salt});
       try {
-        const verifier = derive(root,'verifier').toString('base64');
+        const verifierKey = derive(root,'owner-verifier-v2');
+        const verifier = createHmac('sha256',verifierKey).update(username).digest('base64');
+        verifierKey.fill(0);
+        const encoded = JSON.stringify({version:2,username,salt:salt.toString('base64'),verifier});
         if (create) {
-          fs.writeFileSync(this.account,JSON.stringify({username,salt:salt.toString('base64'),passwordHash,verifier}),{flag:'wx',mode:0o600});
-        } else if (typeof record.username !== 'string' || typeof record.passwordHash !== 'string' ||
-                   !equal(record.username,username) || !equal(record.passwordHash,passwordHash) || !equal(record.verifier,verifier)) return;
+          fs.writeFileSync(this.account,encoded,{flag:'wx',mode:0o600});
+        } else {
+          if (typeof record.username !== 'string' || typeof record.verifier !== 'string' ||
+              !equal(record.username,username)) return;
+          if (record.version === 2) {
+            if (!equal(record.verifier,verifier)) return;
+          } else {
+            // Validate both original fields before replacing the legacy record.
+            if (record.version !== undefined || typeof record.passwordHash !== 'string' ||
+                !equal(record.verifier,derive(root,'verifier').toString('base64'))) return;
+            const legacy = createHash('sha512').update(salt).update(username).update('\0').update(password).digest('base64');
+            if (!equal(record.passwordHash,legacy)) return;
+            const tmp = this.account + '.' + token() + '.tmp';
+            fs.writeFileSync(tmp,encoded,{flag:'wx',mode:0o600,flush:true});
+            try { fs.renameSync(tmp,this.account); }
+            finally { fs.rmSync(tmp,{force:true}); }
+          }
+        }
         this.current?.revoke();
         this.clearMcpTokenFiles();
-        this.current = new DashboardSession(derive(root,'vault'));
+        this.current = mode === 'mirror' ? new DashboardSession(Buffer.alloc(0),true) : new DashboardSession(derive(root,'vault'));
         this.failures = 0;
         this.audit('unlocked');
         return this.current.credentials();

@@ -20,9 +20,14 @@ export interface WifiDeviceState {
   height: number;
   ws: WebSocket;
   streaming: boolean;
+  window: StreamWindow;
 }
 
 export interface WifiIngestCallbacks {
+  onCaptureFailure?: (deviceId: string) => void;
+  onStreamStarted?: (deviceId: string, width: number, height: number) => void;
+  onStreamStopped?: (deviceId: string) => void;
+  onSample?: (deviceId: string, sample: {encoded:number;submitted:number;peakBytes:number;relayDrops:number}) => void;
   onVideoFrame: (deviceId: string, taggedFrame: Buffer) => void;
   onAudioFrame: (deviceId: string, taggedFrame: Buffer) => void;
   onMeta: (deviceId: string, meta: { codec: string; width: number; height: number; physicalWidth?: number; physicalHeight?: number }) => void;
@@ -53,35 +58,19 @@ export function getLanIpv4Addresses(): string[] {
   return preferred.length > 0 ? [...preferred, ...fallback] : fallback;
 }
 
-export function buildTaggedVideoFrame(deviceId: string, flags: number, pts: Buffer, nalu: Buffer): Buffer {
-  const idBuf = Buffer.from(deviceId, 'ascii');
-  const out = Buffer.allocUnsafe(11 + idBuf.length + nalu.length);
-  out[0] = 0x01;
-  out[1] = idBuf.length;
-  idBuf.copy(out, 2);
-  out[2 + idBuf.length] = flags;
-  pts.copy(out, 3 + idBuf.length, 0, 8);
-  nalu.copy(out, 11 + idBuf.length);
-  return out;
-}
-
-export function buildTaggedAudioFrame(deviceId: string, pts: Buffer, pcm: Buffer): Buffer {
-  const idBuf = Buffer.from(deviceId, 'ascii');
-  const out = Buffer.allocUnsafe(10 + idBuf.length + pcm.length);
-  out[0] = 0x02;
-  out[1] = idBuf.length;
-  idBuf.copy(out, 2);
-  pts.copy(out, 2 + idBuf.length, 0, 8);
-  pcm.copy(out, 10 + idBuf.length);
-  return out;
-}
+import {buildTaggedVideoFrame,buildTaggedAudioFrame} from './wireless/frames';
+import {FrameCongestionGate, type StreamCongestionMetrics, type FrameForwardDecision} from './wireless/congestion';
+import {StreamWindow} from './wireless/stream-window';
+export * from './wireless/frames';
+export * from './wireless/congestion';
 
 export class WifiIngestManager {
   private server?: https.Server;
   private wss?: WebSocketServer;
   private readonly pendingPairings = new Map<string, number>();
   private readonly devices = new Map<string, WifiDeviceState>();
-  private readonly pendingRequests = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void }>();
+  private readonly pendingRequests = new Map<string, { owner: WebSocket; resolve: (v: any) => void; reject: (e: Error) => void }>();
+  private readonly congestionGate = new FrameCongestionGate();
   private certFingerprint = '';
   private seq = 0;
 
@@ -183,19 +172,25 @@ export class WifiIngestManager {
   public startStream(deviceId: string, audio = false): boolean {
     const dev = this.devices.get(deviceId);
     if (!dev || dev.ws.readyState !== WebSocket.OPEN) return false;
+    this.congestionGate.clear(deviceId);
     dev.streaming = true;
-    dev.ws.send(JSON.stringify({ type: 'start-stream', audio }));
-    this.callbacks?.onMeta(deviceId, { codec: 'h264', width: dev.width, height: dev.height });
+    this.callbacks?.onStreamStarted?.(deviceId, dev.width, dev.height);
+    dev.ws.send(JSON.stringify({ type: 'start-stream', audio, streamId: dev.window.start() }));
     return true;
   }
 
   public stopStream(deviceId: string) {
     const dev = this.devices.get(deviceId);
+    this.congestionGate.clear(deviceId);
     if (!dev) return;
+    const wasStreaming = dev.streaming;
+    dev.window.stop();
     dev.streaming = false;
+    if (!wasStreaming) return;
     if (dev.ws.readyState === WebSocket.OPEN) {
       dev.ws.send(JSON.stringify({ type: 'stop-stream' }));
     }
+    this.callbacks?.onStreamStopped?.(deviceId);
   }
 
   public sendInput(deviceId: string, payload: object): boolean {
@@ -203,6 +198,24 @@ export class WifiIngestManager {
     if (!dev || dev.ws.readyState !== WebSocket.OPEN) return false;
     dev.ws.send(JSON.stringify(payload));
     return true;
+  }
+
+  public evaluateForward(deviceId: string, taggedFrame: Buffer, bufferedAmount: number): FrameForwardDecision {
+    return this.congestionGate.evaluate(deviceId, taggedFrame, bufferedAmount);
+  }
+
+  public requestKeyframe(deviceId: string): boolean {
+    return this.sendInput(deviceId, { type: 'request-keyframe' });
+  }
+
+  public requestRecovery(deviceId: string, bufferedAmount = 0): boolean {
+    if (!this.devices.has(deviceId)) return false;
+    if (!this.congestionGate.requestRecovery(deviceId, bufferedAmount)) return false;
+    return this.requestKeyframe(deviceId);
+  }
+
+  public getCongestionMetrics(deviceId: string): StreamCongestionMetrics | undefined {
+    return this.congestionGate.getMetrics(deviceId);
   }
 
   public requestFromPhone<T = any>(deviceId: string, type: string, extra: object = {}, timeoutMs = 8000): Promise<T> {
@@ -217,6 +230,7 @@ export class WifiIngestManager {
         reject(Error(`Wireless request ${type} timed out`));
       }, timeoutMs);
       this.pendingRequests.set(requestId, {
+        owner: dev.ws,
         resolve: (val) => { clearTimeout(timer); resolve(val); },
         reject: (err) => { clearTimeout(timer); reject(err); },
       });
@@ -234,6 +248,20 @@ export class WifiIngestManager {
       if (dev.ws.readyState === WebSocket.OPEN) dev.ws.close();
     }
     this.devices.clear();
+    this.congestionGate.clear();
+  }
+
+  private retire(id: string, ws: WebSocket) {
+    if (this.devices.get(id)?.ws !== ws) return;
+    this.devices.delete(id);
+    this.congestionGate.clear(id);
+    for (const [key, pending] of this.pendingRequests) {
+      if (pending.owner !== ws) continue;
+      this.pendingRequests.delete(key);
+      pending.reject(Error('Phone disconnected'));
+    }
+    this.callbacks?.onAudit?.('wifi-unpaired');
+    this.callbacks?.onDisconnected(id);
   }
 
   private handlePhoneConnection(ws: WebSocket) {
@@ -243,6 +271,7 @@ export class WifiIngestManager {
     }, 10_000);
 
     ws.on('message', (data: Buffer, isBinary: boolean) => {
+      if (ws.readyState !== WebSocket.OPEN || (pairedId && this.devices.get(pairedId)?.ws !== ws)) return;
       if (!isBinary) {
         try {
           const msg = JSON.parse(data.toString('utf8'));
@@ -266,8 +295,13 @@ export class WifiIngestManager {
               height: Number(msg.height) || 2400,
               ws,
               streaming: false,
+              window: new StreamWindow(msg.streamProtocol === 2),
             };
-            this.devices.get(pairedId)?.ws.close();
+            const previous = this.devices.get(pairedId);
+            if (previous) {
+              this.retire(pairedId,previous.ws);
+              previous.ws.close();
+            }
             this.devices.set(pairedId, state);
             this.callbacks?.onAudit?.('wifi-paired');
             ws.send(JSON.stringify({ type: 'paired', deviceId: pairedId }));
@@ -276,16 +310,43 @@ export class WifiIngestManager {
           }
 
           if (msg?.type === 'disconnect-graceful') {
-            this.devices.delete(pairedId);
-            this.callbacks?.onAudit?.('wifi-unpaired');
-            this.callbacks?.onDisconnected(pairedId);
+            this.retire(pairedId,ws);
             ws.close(1000, 'Disconnected by user');
             return;
           }
 
+          if (msg?.type === 'stream-sample') {
+            const dev = this.devices.get(pairedId);
+            if (!dev?.window.canForward() || !dev.window.owns(msg.streamId)) return;
+            const {encoded,submitted,peakBytes} = msg;
+            if (![encoded,submitted,peakBytes].every(v => Number.isSafeInteger(v) && v >= 0) ||
+                submitted > encoded || encoded > 1000 || peakBytes > 32*1024*1024) return;
+            const relayDrops = this.getCongestionMetrics(pairedId)?.droppedDeltas ?? 0;
+            this.callbacks?.onSample?.(pairedId,{encoded,submitted,peakBytes,relayDrops});
+            return;
+          }
+          if (msg?.type === 'phone-start-stream') {
+            const dev = this.devices.get(pairedId);
+            if (dev && !dev.streaming) {
+              this.startStream(pairedId, msg.audio === true);
+            }
+            return;
+          }
+          if (msg?.type === 'phone-stop-stream') {
+            const dev = this.devices.get(pairedId);
+            if (dev?.streaming) {
+              this.stopStream(pairedId);
+            }
+            return;
+          }
+          if (msg?.type === 'capture-failed' && this.devices.get(pairedId)?.window.owns(msg.streamId)) {
+            this.stopStream(pairedId);
+            this.callbacks?.onCaptureFailure?.(pairedId);
+            return;
+          }
           if (msg?.type === 'meta' && typeof msg.width === 'number' && typeof msg.height === 'number') {
             const dev = this.devices.get(pairedId);
-            if (dev) {
+            if (dev && msg.width > 0 && msg.height > 0 && dev.window.acceptMeta(msg.streamId)) {
               dev.width = typeof msg.physicalWidth === 'number' ? msg.physicalWidth : msg.width;
               dev.height = typeof msg.physicalHeight === 'number' ? msg.physicalHeight : msg.height;
               if (typeof msg.model === 'string' && msg.model) dev.model = msg.model.slice(0, 64);
@@ -297,7 +358,7 @@ export class WifiIngestManager {
                 physicalHeight: dev.height,
               });
             }
-          } else if (msg?.requestId && this.pendingRequests.has(msg.requestId)) {
+          } else if (msg?.requestId && this.pendingRequests.get(msg.requestId)?.owner === ws) {
             const pending = this.pendingRequests.get(msg.requestId)!;
             this.pendingRequests.delete(msg.requestId);
             if (msg.error) pending.reject(Error(String(msg.error)));
@@ -311,7 +372,7 @@ export class WifiIngestManager {
 
       if (!pairedId) return;
       const dev = this.devices.get(pairedId);
-      if (!dev?.streaming || data.length < 10) return;
+      if (!dev?.streaming || !dev.window.canForward() || data.length < 10) return;
 
       if (data[0] === 0x01 && data.length > 10) {
         const flags = data[1];
@@ -327,16 +388,13 @@ export class WifiIngestManager {
 
     ws.on('close', () => {
       clearTimeout(authTimer);
-      if (pairedId && this.devices.get(pairedId)?.ws === ws) {
-        this.devices.delete(pairedId);
-        this.callbacks?.onAudit?.('wifi-unpaired');
-        this.callbacks?.onDisconnected(pairedId);
-      }
+      if (pairedId) this.retire(pairedId,ws);
     });
 
     ws.on('error', () => {
       clearTimeout(authTimer);
-      ws.close();
+      if (pairedId) this.retire(pairedId,ws);
+      ws.terminate();
     });
   }
 }

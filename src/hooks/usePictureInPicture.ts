@@ -138,7 +138,7 @@ export function usePictureInPicture({
           <span style="width: 8px; height: 8px; border-radius: 50%; background: #22c55e;"></span>
           <span style="color: #f1f5f9; letter-spacing: 0.5px;">Aether PiP</span>
         </div>
-        <span style="font-family: monospace; font-size: 10px; color: #818cf8;">60 FPS</span>
+        <span style="font-family: monospace; font-size: 10px; color: #fb7185;">LIVE</span>
       `;
       body.appendChild(header);
 

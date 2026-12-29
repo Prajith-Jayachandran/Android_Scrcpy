@@ -4,12 +4,13 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { DeviceManager } from '@/components/DeviceManager';
 import { ControlsSidebar } from '@/components/ControlsSidebar';
 import { ScreenViewer } from '@/components/ScreenViewer';
-import { DiagnosticsPanel } from '@/components/DiagnosticsPanel';
+import { DiagnosticsPanel, type WirelessSample } from '@/components/DiagnosticsPanel';
 import { CursorTrail } from '@/components/CursorTrail';
 import { DeviceTabBar } from '@/components/DeviceTabBar';
 import { NewUsbDeviceModal } from '@/components/NewUsbDeviceModal';
 import { WifiPairingModal, type WifiPairingPayload } from '@/components/WifiPairingModal';
 import { MacroEditor } from '@/components/MacroEditor';
+import { parseMediaPacket } from '@/lib/wireless/mediaPacket';
 import { useMultiWebCodecs } from '@/hooks/useMultiWebCodecs';
 import { useMacroRecorder } from '@/hooks/useMacroRecorder';
 import { useCanvasOcr } from '@/hooks/useCanvasOcr';
@@ -21,14 +22,109 @@ import { screenRecorder } from '@/lib/screenRecorder';
 import { DeviceInfo, StreamMeta, HardwareMockState, MacroCondition } from '@/lib/types';
 import { Context } from '@/lib/input';
 import { SecureGate } from '@/components/SecureGate';
+import { ReverseEngineerWorkspace } from '@/components/ReverseEngineerWorkspace';
 import { connect, Connection, fetchMcpToken } from '@/lib/secureSession';
-import { Cast, ShieldCheck, KeyRound, RotateCcw, Usb, Wifi } from 'lucide-react';
+import { Cast, ShieldCheck, KeyRound, RotateCcw, Usb, Wifi, Terminal, Monitor } from 'lucide-react';
 
 export default function Home() {
-  return <SecureGate>{(session,lock) => <Dashboard session={session} lock={lock}/>}</SecureGate>;
+  const [chosenMode, setChosenMode] = useState<'mirror' | 're' | null>(null);
+
+  if (!chosenMode) {
+    return (
+      <main className="min-h-screen w-screen bg-[#040305] text-slate-100 flex items-center justify-center p-6 relative overflow-hidden">
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background:
+              'radial-gradient(circle 720px at 28% 24%, rgba(225, 29, 72, 0.18) 0%, transparent 70%), radial-gradient(circle 720px at 74% 78%, rgba(153, 27, 27, 0.16) 0%, transparent 70%)',
+          }}
+        />
+        <div
+          className="absolute inset-0 opacity-[0.04] pointer-events-none"
+          style={{
+            backgroundImage:
+              'linear-gradient(rgba(244, 63, 94, 0.25) 1px, transparent 1px), linear-gradient(90deg, rgba(244, 63, 94, 0.25) 1px, transparent 1px)',
+            backgroundSize: '48px 48px',
+          }}
+        />
+        <div className="relative z-10 w-full max-w-2xl flex flex-col items-center gap-6">
+          <div className="text-center flex flex-col items-center gap-2">
+            <div className="relative w-12 h-12 rounded-2xl bg-gradient-to-br from-rose-600 via-red-600 to-rose-900 flex items-center justify-center shadow-[0_0_28px_rgba(225,29,72,0.45)] border border-rose-400/30">
+              <Cast className="w-6 h-6 text-white drop-shadow-md" />
+            </div>
+            <h1 className="text-2xl font-extrabold tracking-tight text-white glitch-title">Aether Mirror</h1>
+            <p className="text-xs text-slate-400">Select workspace mode. MCP remains active across both modes.</p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full">
+            <button
+              type="button"
+              onClick={() => setChosenMode('re')}
+              className="ultra-glass-card holo-3d-card rounded-2xl p-6 border border-rose-500/35 hover:border-rose-400 text-left flex flex-col gap-3 transition-all"
+            >
+              <div className="w-11 h-11 rounded-xl bg-rose-500/15 border border-rose-400/40 flex items-center justify-center text-rose-300">
+                <Terminal className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-white glitch-title">Android Reverse Engineer</h2>
+                <p className="text-xs text-slate-300 mt-1">
+                  10 security &amp; JADX audit modules, live ADB/MCP terminal, and AI-assisted analysis (Sign-in required).
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setChosenMode('mirror')}
+              className="ultra-glass-card holo-3d-card rounded-2xl p-6 border border-rose-500/35 hover:border-rose-400 text-left flex flex-col gap-3 transition-all"
+            >
+              <div className="w-11 h-11 rounded-xl bg-red-600/20 border border-rose-400/40 flex items-center justify-center text-rose-300">
+                <Monitor className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-white glitch-title">Screen Mirror</h2>
+                <p className="text-xs text-slate-300 mt-1">
+                  Mirror over USB or Wi-Fi with live touch controls and frame timing diagnostics.
+                </p>
+              </div>
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <SecureGate mode={chosenMode} onBack={() => setChosenMode(null)}>
+      {(session, lock) => (
+        <Dashboard
+          session={session}
+          lock={lock}
+          initialWorkspaceMode={chosenMode}
+          isMirrorOnly={chosenMode === 'mirror'}
+          onSwitchMode={() => {
+            lock();
+            setChosenMode(null);
+          }}
+        />
+      )}
+    </SecureGate>
+  );
 }
 
-function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
+function Dashboard({
+  session,
+  lock,
+  initialWorkspaceMode,
+  isMirrorOnly,
+  onSwitchMode,
+}: {
+  session: Connection;
+  lock: () => void;
+  initialWorkspaceMode: 'mirror' | 're';
+  isMirrorOnly: boolean;
+  onSwitchMode: () => void;
+}) {
+  const [workspaceMode] = useState<'mirror' | 're'>(initialWorkspaceMode);
   const clipTimer = useRef<ReturnType<typeof setTimeout>>();
   const [storageError,setStorageError] = useState(false);
   useSecurityShield();
@@ -43,6 +139,10 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
   }, [selectedDeviceId]);
 
   const [streamingDeviceIds, setStreamingDeviceIds] = useState<Set<string>>(new Set());
+  const streamingDeviceIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    streamingDeviceIdsRef.current = streamingDeviceIds;
+  }, [streamingDeviceIds]);
   const [deviceMetas, setDeviceMetas] = useState<Record<string, StreamMeta>>({});
   const [isScanning, setIsScanning] = useState<boolean>(false);
 
@@ -80,7 +180,6 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
   const [wifiPairingOpen, setWifiPairingOpen] = useState(false);
   const [wifiPairingInfo, setWifiPairingInfo] = useState<WifiPairingPayload | null>(null);
   const [connectionMode, setConnectionMode] = useState<'all' | 'wired' | 'wireless'>('all');
-  const [showModePicker, setShowModePicker] = useState<boolean>(true);
 
   // Feature #3: Context-Aware Game Detection State
   const [isGameActive, setIsGameActive] = useState<boolean>(false);
@@ -108,8 +207,18 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
     // Do not emit command payloads, package names or clipboard contents.
   }, []);
 
-  // Multi-Device WebCodecs Decoder Pool (Decodes each device in parallel)
-  const { registerCanvas, decodeChunk, resetDecoder, fpsMap } = useMultiWebCodecs();
+  // Multi-Device WebCodecs Decoder Pool (Decodes each device in parallel via FluidRenderEngine)
+  const { registerCanvas, decodeChunk, resetDecoder, fpsMap, renderMetricsMap } = useMultiWebCodecs((targetDevId) => {
+    const ws = wsRef.current;
+    if (
+      ws &&
+      ws.readyState === WebSocket.OPEN &&
+      targetDevId.startsWith('wifi-') &&
+      streamingDeviceIdsRef.current.has(targetDevId)
+    ) {
+      ws.send(JSON.stringify({ type: 'request-recovery', deviceId: targetDevId }));
+    }
+  });
 
   // Active Canvas Element Ref Map (Tracks mounted canvas for OCR and PiP sync)
   const selectedCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -141,6 +250,7 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
   const activeDevice = devices.find((d) => d.id === selectedDeviceId);
   const isStreaming = streamingDeviceIds.has(selectedDeviceId);
   const activeMeta = deviceMetas[selectedDeviceId] || null;
+  const [wirelessStats,setWirelessStats] = useState<Record<string,WirelessSample>>({});
   const currentFps = fpsMap[selectedDeviceId] || 0;
 
   const [nativeTouch, setNativeTouch] = useState<Record<string,boolean>>({});
@@ -348,48 +458,14 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
     };
 
     ws.onmessage = (event) => {
-      // Parallel Binary Video Packet from Server
+      if (wsRef.current !== ws) return;
       if (event.data instanceof ArrayBuffer) {
-        const view = new Uint8Array(event.data);
-        if (view[0] === 0x01) {
-          const idLen = view[1];
-          let targetDevId = selectedDeviceIdRef.current;
-          let flags = 0;
-          let pts = 0;
-          let naluPayload: Uint8Array;
-
-          if (idLen > 3 && view.length > 11 + idLen) {
-            // Multi-device frame tagged with exact target deviceId
-            targetDevId = new TextDecoder().decode(view.subarray(2, 2 + idLen));
-            flags = view[2 + idLen];
-            const dataView = new DataView(event.data);
-            pts = Number(dataView.getBigUint64(3 + idLen, false));
-            naluPayload = view.subarray(11 + idLen);
-          } else {
-            // Legacy untagged frame fallback
-            flags = view[1];
-            const dataView = new DataView(event.data);
-            pts = Number(dataView.getBigUint64(2, false));
-            naluPayload = view.subarray(10);
-          }
-
-          const isKeyFrame = (flags & 0x01) !== 0;
-          const isConfig = (flags & 0x02) !== 0;
-
-          // Decodes directly to the corresponding device's independent decoder & canvas in parallel
-          decodeChunk(targetDevId, naluPayload, isKeyFrame, isConfig, pts);
-        } else if (view[0] === 0x02) {
-          // Parallel Binary Audio Packet from Server (Web Audio API Stream)
-          const idLen = view[1];
-          let targetDevId = selectedDeviceIdRef.current;
-          let pcmPayload: Uint8Array;
-          if (idLen > 0 && view.length > 10 + idLen) {
-            targetDevId = new TextDecoder().decode(view.subarray(2, 2 + idLen));
-            pcmPayload = view.subarray(10 + idLen);
-          } else {
-            pcmPayload = view.subarray(2);
-          }
-          audio.feedAudioChunk(targetDevId, pcmPayload);
+        const packet = parseMediaPacket(event.data);
+        if (!packet) return;
+        if (packet.kind === 1) {
+          decodeChunk(packet.device,packet.payload,packet.key,packet.config,packet.pts);
+        } else {
+          audio.feedAudioChunk(packet.device,packet.payload);
         }
         return;
       }
@@ -407,7 +483,7 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
             pendingInputs.current.delete(msg.requestId);
             if (msg.error) {
               item?.reject(Error(msg.error));
-            } else item?.resolve(msg.ctx);
+            } else item?.resolve(msg.output !== undefined ? (msg.output as unknown as Context) : msg.ctx);
             break;
           }
           case 'devices': {
@@ -531,9 +607,22 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
             break;
           }
 
+          case 'capture-failed':
+            addLog('Wireless capture stopped. Check screen capture permission in Aether Companion on your phone.');
+            break;
+          case 'stream-sample': {
+            const {deviceId,encoded,submitted,peakBytes,relayDrops} = msg;
+            setWirelessStats(prev => ({...prev,[deviceId]:{encoded,submitted,peakBytes,relayDrops,at:Date.now()}}));
+            break;
+          }
           case 'stream-stopped': {
             const stoppedDevId = msg.deviceId || selectedDeviceIdRef.current;
             if (stoppedDevId) {
+              setWirelessStats(prev => {
+                const next = {...prev};
+                delete next[stoppedDevId];
+                return next;
+              });
               setStreamingDeviceIds((prev) => {
                 const next = new Set(prev);
                 next.delete(stoppedDevId);
@@ -591,13 +680,6 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
               setConnectionMode((prev) => (prev === 'wired' ? 'all' : prev));
               setWifiPairingOpen(false);
               setSelectedDeviceId(msg.deviceId);
-              if (wsRef.current?.readyState === WebSocket.OPEN) {
-                wsRef.current.send(JSON.stringify({
-                  type: 'start-stream',
-                  deviceId: msg.deviceId,
-                  nativeTouch: nativeTouch[msg.deviceId] ?? true,
-                }));
-              }
             }
             break;
           }
@@ -667,9 +749,11 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
     };
 
     ws.onclose = () => {
+      if (wsRef.current !== ws) return;
       for (const item of pendingInputs.current.values()) item.reject(Error('Disconnected'));
       pendingInputs.current.clear();
       addLog('[System] Connection lost. Reload to reconnect.');
+      resetDecoder();
       setStreamingDeviceIds(new Set());
       lock();
     };
@@ -680,6 +764,7 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
       window.removeEventListener('keydown',activity,true);
       clearTimeout(clipTimer.current);
       screenRecorder.discard();
+      ws.onopen = ws.onerror = null;
       ws.onmessage = null;
       ws.onclose = null;
       for (const item of pendingInputs.current.values()) item.reject(Error('Locked'));
@@ -743,6 +828,24 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
     },
     [selectedDeviceId,nativeTouch]
   );
+
+  const handleCleanSwitchMode = useCallback(() => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      streamingDeviceIds.forEach((devId) => {
+        ws.send(JSON.stringify({ type: 'stop-stream', deviceId: devId }));
+      });
+      ws.send(JSON.stringify({ type: 'lock' }));
+      ws.close();
+    }
+    wsRef.current = null;
+    resetDecoder();
+    setStreamingDeviceIds(new Set());
+    setDeviceMetas({});
+    setDevices([]);
+    setSelectedDeviceId('');
+    onSwitchMode();
+  }, [streamingDeviceIds, resetDecoder, onSwitchMode]);
 
   // Stop stream explicitly for current device
   const stopStream = useCallback(
@@ -866,8 +969,10 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
       : devices.length + 1
     : devices.length + 1;
 
+  const anyStreaming = streamingDeviceIds.size > 0;
+
   return (
-    <main className="relative flex h-screen w-screen bg-[#04060c] overflow-hidden text-slate-100 font-sans select-none">
+    <main className={`relative flex h-screen w-screen bg-[#04060c] overflow-hidden text-slate-100 font-sans select-none${anyStreaming ? ' streaming-perf-active' : ''}`}>
       {/* Lightweight, GPU-friendly Cursor Trail */}
       <CursorTrail />
 
@@ -880,39 +985,39 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
         onCancel={handleCancelNewUsbLink}
       />
 
-      {/* Static 3D Ambient Mesh Glow (Zero CPU/Compositor Load) */}
+      {/* Static 3D Obsidian + Crimson Holographic Mesh Glow */}
       <div
         className="absolute inset-0 pointer-events-none z-0"
         style={{
           background:
-            'radial-gradient(circle 800px at 25% 15%, rgba(99, 102, 241, 0.12) 0%, transparent 70%), radial-gradient(circle 700px at 80% 85%, rgba(168, 85, 247, 0.08) 0%, transparent 70%)',
+            'radial-gradient(circle 820px at 22% 16%, rgba(225, 29, 72, 0.14) 0%, transparent 70%), radial-gradient(circle 760px at 82% 84%, rgba(153, 27, 27, 0.12) 0%, transparent 70%)',
         }}
       >
         <div
-          className="absolute inset-0 opacity-[0.03]"
+          className="absolute inset-0 opacity-[0.04]"
           style={{
             backgroundImage:
-              'linear-gradient(rgba(255, 255, 255, 0.1) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, 0.1) 1px, transparent 1px)',
+              'linear-gradient(rgba(244, 63, 94, 0.2) 1px, transparent 1px), linear-gradient(90deg, rgba(244, 63, 94, 0.2) 1px, transparent 1px)',
             backgroundSize: '48px 48px',
           }}
         />
       </div>
 
       {/* Left Frosted Glass Sidebar */}
-      <aside className="w-[360px] flex-shrink-0 ultra-glass p-5 flex flex-col gap-4 [&>*]:shrink-0 overflow-y-auto z-10 border-r border-white/10">
-        {/* Brand Header */}
-        <div className="flex items-center gap-3.5 pb-3 border-b border-white/10">
-          <div className="relative w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 flex items-center justify-center shadow-[0_0_20px_rgba(99,102,241,0.35)]">
+      <aside className="w-[360px] flex-shrink-0 ultra-glass p-5 flex flex-col gap-4 [&>*]:shrink-0 overflow-y-auto z-10 border-r border-rose-500/15">
+        {/* Brand Header (Logo preserved) */}
+        <div className="flex items-center gap-3.5 pb-3 border-b border-rose-500/15">
+          <div className="relative w-11 h-11 rounded-2xl bg-gradient-to-br from-rose-600 via-red-600 to-rose-900 flex items-center justify-center shadow-[0_0_22px_rgba(225,29,72,0.42)] border border-rose-400/25">
             <Cast className="w-5 h-5 text-white drop-shadow-md" />
-            <div className="absolute inset-0 rounded-2xl bg-white/20 blur-[2px] pointer-events-none" />
+            <div className="absolute inset-0 rounded-2xl bg-white/15 blur-[2px] pointer-events-none" />
           </div>
           <div className="flex flex-col">
             <h1 className="text-base font-extrabold tracking-tight text-white flex items-center gap-2">
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-white via-indigo-100 to-indigo-300">
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-white via-rose-100 to-rose-400 glitch-title">
                 Aether Mirror
               </span>
-              <span className="px-1.5 py-0.5 text-[9px] font-mono font-bold bg-indigo-500/20 text-indigo-300 rounded border border-indigo-500/30">
-                PRO 60 FPS
+              <span className="px-1.5 py-0.5 text-[9px] font-mono font-bold bg-rose-500/20 text-rose-300 rounded border border-rose-500/35">
+                {isStreaming ? currentFps + ' FPS' : 'FLUID'}
               </span>
             </h1>
             <p className="text-[11px] text-slate-400 font-medium">
@@ -921,11 +1026,12 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" onClick={lock} title="Stop all streams and lock the workspace"
+        <div className={isMirrorOnly ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-2 gap-2'}>
+          <button type="button" onClick={handleCleanSwitchMode} title="Stop all streams and lock the workspace"
             className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-400/20 bg-emerald-400/10 py-2 px-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-400/20">
-            <ShieldCheck size={15}/> Lock for privacy
+            <ShieldCheck size={15}/> {isMirrorOnly ? 'End Mirror Session' : 'Lock for privacy'}
           </button>
+          {!isMirrorOnly && (
           <div className="flex gap-1">
             <button
               type="button"
@@ -962,6 +1068,7 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
               <RotateCcw size={14}/>
             </button>
           </div>
+          )}
         </div>
         {storageError && <p role="alert" className="text-xs text-amber-200">Changes couldn’t be saved. Export your macro before locking.</p>}
 
@@ -998,8 +1105,8 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
           }}
           onStartStream={() => startStream()}
           onStopStream={() => stopStream()}
-          rootAllowlist={rootAllowlists[selectedDeviceId] || []}
-          onUpdateRootAllowlist={(packages) => {
+          rootAllowlist={isMirrorOnly ? [] : (rootAllowlists[selectedDeviceId] || [])}
+          onUpdateRootAllowlist={isMirrorOnly ? undefined : (packages) => {
             if (!wsRef.current || !selectedDeviceId) return;
             wsRef.current.send(JSON.stringify({
               type: 'set-root-allowlist',
@@ -1024,116 +1131,57 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
             }
           }}
         />
-        {showModePicker && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-            <div className="ultra-glass-card rounded-2xl border border-indigo-500/35 w-full max-w-md p-6 flex flex-col gap-4">
-              <div>
-                <h2 className="text-base font-bold text-white">Choose Connection Mode</h2>
-                <p className="text-xs text-slate-400 mt-1">
-                  Select how you want to mirror and control your Android device. You can switch anytime from the sidebar dropdown.
-                </p>
-              </div>
-              <div className="flex flex-col gap-3">
+
+        {(macroRecorder.aiCountdown !== null || macroRecorder.isPlaying) && (
+          <div className="ultra-glass-card rounded-2xl p-4 border border-cyan-500/30 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between text-xs font-bold text-cyan-200">
+              <span>{macroRecorder.isPlaying ? '▶ MCP Macro Running' : `⏳ MCP Macro in ${macroRecorder.aiCountdown}s`}</span>
+              <span className="text-[10px] text-slate-400">{macroRecorder.steps.length} steps</span>
+            </div>
+            {macroRecorder.dynamicSessionGoal && (
+              <p className="text-[11px] text-slate-300 truncate">{macroRecorder.dynamicSessionGoal}</p>
+            )}
+            <div className="flex gap-2">
+              {macroRecorder.aiCountdown !== null && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setConnectionMode('all');
-                    setShowModePicker(false);
-                  }}
-                  className="flex items-center justify-between p-4 rounded-xl bg-gradient-to-r from-indigo-500/20 to-cyan-500/20 hover:from-indigo-500/30 hover:to-cyan-500/30 border border-cyan-400/40 text-white transition-all"
+                  onClick={macroRecorder.runAiWorkflowNow}
+                  className="flex-1 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 text-xs font-semibold"
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="flex items-center gap-1 text-cyan-300">
-                      <Usb className="w-5 h-5" />
-                      <Wifi className="w-5 h-5" />
-                    </div>
-                    <div className="text-left">
-                      <div className="text-xs font-bold">All (Wired + Wireless)</div>
-                      <div className="text-[10px] text-slate-300">Connect USB and Wi-Fi phones simultaneously</div>
-                    </div>
-                  </div>
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-200 border border-cyan-400/30">Recommended</span>
+                  Run Now
                 </button>
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConnectionMode('wired');
-                      setShowModePicker(false);
-                    }}
-                    className="flex flex-col items-center gap-2 p-4 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-100 transition-all"
-                  >
-                    <Usb className="w-6 h-6 text-indigo-300" />
-                    <span className="text-xs font-bold">Wired (USB)</span>
-                    <span className="text-[10px] text-slate-400 text-center">ADB · Start/Stop Mirror · Root &amp; MCP</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConnectionMode('wireless');
-                      setShowModePicker(false);
-                      setWifiPairingOpen(true);
-                      if (wsRef.current?.readyState === WebSocket.OPEN) {
-                        wsRef.current.send(JSON.stringify({ type: 'create-wifi-pairing' }));
-                      }
-                    }}
-                    className="flex flex-col items-center gap-2 p-4 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-100 transition-all"
-                  >
-                    <Wifi className="w-6 h-6 text-cyan-300" />
-                    <span className="text-xs font-bold">Wireless (Wi-Fi)</span>
-                    <span className="text-[10px] text-slate-400 text-center">QR Pairing · No Developer Options</span>
-                  </button>
-                </div>
-              </div>
+              )}
+              <button
+                type="button"
+                onClick={macroRecorder.isPlaying ? macroRecorder.stopPlayback : macroRecorder.cancelAiCountdown}
+                className="flex-1 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 text-xs font-semibold"
+              >
+                {macroRecorder.isPlaying ? 'Stop' : 'Cancel'}
+              </button>
             </div>
           </div>
         )}
-
-        <MacroEditor
-          deviceId={selectedDeviceId}
-          onRetry={() => macroRecorder.playWorkflow(true)}
-          onAddAppStep={type => {
-            const packageName = prompt('Android package name', activePackage)?.trim();
-            if (packageName) macroRecorder.append({type, packageName});
-          }}
-          ready={isStreaming && !macroRecorder.pending}
-          targetDeviceName={activeDevice ? `${activeDevice.model || activeDevice.product || activeDevice.id}` : undefined}
-          isRecording={macroRecorder.isRecording}
-          isPlaying={macroRecorder.isPlaying}
-          steps={macroRecorder.steps}
-          currentStepIndex={macroRecorder.currentStepIndex}
-          speedMultiplier={macroRecorder.speedMultiplier}
-          loopCount={macroRecorder.loopCount}
-          errorPolicy={macroRecorder.errorPolicy}
-          failedStepId={macroRecorder.failedStepId}
-          lastErrorMessage={macroRecorder.lastErrorMessage}
-          isInspectMode={isInspectMode}
-          hasMultipleDevices={devices.length > 1}
-          syncAllMacroDevices={macroRecorder.syncAllMacroDevices}
-          isRecordingClip={isRecordingClip}
-          aiCountdown={macroRecorder.aiCountdown}
-          dynamicSessionGoal={macroRecorder.dynamicSessionGoal}
-          onCancelAiCountdown={macroRecorder.cancelAiCountdown}
-          onRunAiWorkflowNow={macroRecorder.runAiWorkflowNow}
-          onPlay={() => macroRecorder.playWorkflow()}
-          onStopPlayback={macroRecorder.stopPlayback}
-          onSetSpeed={macroRecorder.setSpeedMultiplier}
-          onSetLoop={macroRecorder.setLoopCount}
-          onSetErrorPolicy={macroRecorder.setErrorPolicy}
-          onAddVisionTrigger={macroRecorder.addVisionTriggerStep}
-          onAddConditionStep={macroRecorder.addConditionStep}
-          onAddVisualDiffStep={handleAddVisualDiffStep}
-          onToggleInspectMode={() => setIsInspectMode((prev) => !prev)}
-          onToggleSyncAllMacroDevices={() => macroRecorder.setSyncAllMacroDevices((prev) => !prev)}
-          onCaptureInstantClip={handleCaptureInstantClip}
-          onDeleteStep={macroRecorder.deleteStep}
-          onClearSteps={macroRecorder.clearSteps}
-          onImportSteps={macroRecorder.importSteps}
-        />
       </aside>
 
-      {/* Main Viewport: Multi-Device Numbered Tabs & Parallel Stages */}
-      <section className="flex-1 flex flex-col items-center justify-between p-4 relative overflow-visible z-10">
+      {/* Main Viewport: Top Mode Switcher + Multi-Device Tabs & Active Workspace */}
+      <section className="flex-1 flex flex-col items-center justify-between p-4 relative overflow-hidden z-10 gap-2">
+        <div className="w-full flex items-center justify-between gap-3 flex-wrap">
+          <div className="inline-flex items-center gap-2 p-1 rounded-xl neo-well">
+            <span className="flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold bg-rose-500/20 text-rose-100 border border-rose-500/35">
+              {workspaceMode === 're' ? <Terminal className="w-3.5 h-3.5 text-rose-300" /> : <Monitor className="w-3.5 h-3.5 text-rose-300" />}
+              <span className="glitch-title">{workspaceMode === 're' ? 'Reverse Engineer Mode' : 'Screen Mirror Mode'}</span>
+            </span>
+            <button
+              type="button"
+              onClick={handleCleanSwitchMode}
+              className="btn-3d-hardware flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold text-rose-200"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Switch Mode</span>
+            </button>
+          </div>
+        </div>
+
         {/* Feature #4: Multi-Device Numbered Tabs with Side-by-Side Split View toggle */}
         <DeviceTabBar
           devices={devices}
@@ -1154,9 +1202,37 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
           onOpenPip={pip.openPip}
         />
 
-        {/* Parallel Device Display Stages */}
+        {/* Center Stage: Reverse Engineer Studio OR Screen Mirror Canvas */}
         <div className="flex-1 flex items-center justify-center w-full overflow-y-auto no-scrollbar">
-          {devices.length === 0 ? (
+          {workspaceMode === 're' ? (
+            <ReverseEngineerWorkspace
+              device={activeDevice ?? null}
+              onRunAdbAction={async (adbNamespace, adbArgs) => {
+                if (!selectedDeviceId) throw Error('No device selected');
+                const res = await request(selectedDeviceId, {
+                  type: 'adb-action',
+                  adbNamespace,
+                  adbArgs,
+                });
+                return typeof res === 'string' ? res : JSON.stringify(res ?? '');
+              }}
+              onDetectForeground={async () => {
+                if (!selectedDeviceId) throw Error('No device selected');
+                if (activeDevice?.isWireless) {
+                  const ctx = await request(selectedDeviceId, { type: 'context' });
+                  return ctx?.packageName || '';
+                }
+                const out = await request(selectedDeviceId, {
+                  type: 'adb-action',
+                  adbNamespace: 'dumpsys',
+                  adbArgs: ['activity', 'activities'],
+                });
+                const text = typeof out === 'string' ? out : '';
+                const m = text.match(/(?:mResumedActivity|topResumedActivity)[^\n]*?([a-zA-Z][a-zA-Z0-9_.]*)\//);
+                return m ? m[1] : '';
+              }}
+            />
+          ) : devices.length === 0 ? (
             <div className="text-center text-slate-500 text-xs">
               {connectionMode === 'all'
                 ? 'Connect a USB device or click Pair QR for Wi-Fi / Hotspot.'
@@ -1279,24 +1355,34 @@ function Dashboard({session,lock}:{session:Connection;lock:()=>void}) {
         </div>
       </section>
 
-      {/* Right Frosted Glass Sidebar */}
-      <aside className="w-[360px] flex-shrink-0 ultra-glass p-5 flex flex-col gap-4 [&>*]:shrink-0 overflow-y-auto z-10 border-l border-white/10">
-        {/* Hardware & Navigation Controls with Clipboard & Gamepad toggles */}
-        <ControlsSidebar
-          isStreaming={isStreaming}
-          isGameActive={isGameActive}
-          hardwareMockState={hardwareMockState}
-          onSendKey={sendKey}
-          onSendText={sendText}
-          onClipboardPaste={handleClipboardPaste}
-          onToggleGamepad={handleToggleGamepad}
-          onSetBatteryMock={handleSetBatteryMock}
-          onResetBatteryMock={handleResetBatteryMock}
-          onSetAirplaneMode={handleSetAirplaneMode}
-        />
+      {/* Right Frosted Glass Sidebar (Screen Mirror mode) */}
+      {workspaceMode === 'mirror' && (
+        <aside className="w-[360px] flex-shrink-0 ultra-glass p-5 flex flex-col gap-4 [&>*]:shrink-0 overflow-y-auto z-10 border-l border-white/10">
+          {/* Hardware & Navigation Controls with Clipboard & Gamepad toggles */}
+          <ControlsSidebar
+            isStreaming={isStreaming}
+            isGameActive={isGameActive}
+            hardwareMockState={hardwareMockState}
+            onSendKey={sendKey}
+            onSendText={sendText}
+            onClipboardPaste={handleClipboardPaste}
+            onToggleGamepad={handleToggleGamepad}
+            onSetBatteryMock={handleSetBatteryMock}
+            onResetBatteryMock={handleResetBatteryMock}
+            onSetAirplaneMode={handleSetAirplaneMode}
+          />
 
-        <DiagnosticsPanel fps={currentFps} meta={activeMeta} isStreaming={isStreaming} />
-      </aside>
+          <DiagnosticsPanel
+            wireless={selectedDeviceId.startsWith('wifi-')}
+            sample={wirelessStats[selectedDeviceId]}
+            fps={currentFps}
+            meta={activeMeta}
+            isStreaming={isStreaming}
+            networkRttMs={abr.latencyMs}
+            renderMetrics={renderMetricsMap[selectedDeviceId] || null}
+          />
+        </aside>
+      )}
     </main>
   );
 }

@@ -444,16 +444,15 @@ export const ScreenViewer: React.FC<ScreenViewerProps> = ({
         {/* Physical 3D Protruding Power Button */}
         <div className="absolute -right-[10px] top-32 w-2 h-14 bg-gradient-to-b from-slate-500 via-slate-600 to-slate-700 rounded-r-md shadow-lg" />
 
-        {/* Top Speaker & Dynamic Island Camera with Sapphire Reflection */}
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 flex items-center justify-center gap-2.5 z-30 pointer-events-none">
+        {/* Top Speaker & Dynamic Island Camera (positioned in bezel so it never overlaps phone status bar) */}
+        <div className="absolute top-1.5 left-1/2 -translate-x-1/2 flex items-center justify-center gap-2 z-30 pointer-events-none">
           {/* Micro-mesh speaker grill */}
-          <div className="w-12 h-1 bg-slate-800 rounded-full border border-slate-700/60 shadow-inner" />
+          <div className="w-10 h-1 bg-slate-800 rounded-full border border-slate-700/60 shadow-inner" />
 
           {/* Front Camera Island */}
-          <div className="relative px-2 py-0.5 bg-black/90 rounded-full border border-slate-800/90 flex items-center gap-1.5 shadow-md backdrop-blur-md">
-            <div className="w-2.5 h-2.5 rounded-full bg-slate-950 border border-slate-700 flex items-center justify-center relative">
-              <div className="w-1 h-1 rounded-full bg-indigo-500/80" />
-              <div className="absolute top-0.5 right-0.5 w-0.5 h-0.5 bg-white/90 rounded-full" />
+          <div className="relative px-1.5 py-0.5 bg-black/90 rounded-full border border-slate-800/90 flex items-center gap-1 shadow-md">
+            <div className="w-2 h-2 rounded-full bg-slate-950 border border-slate-700 flex items-center justify-center relative">
+              <div className="w-0.5 h-0.5 rounded-full bg-indigo-500/80" />
             </div>
             {isStreaming && (
               <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_#34d399]" />
@@ -461,20 +460,29 @@ export const ScreenViewer: React.FC<ScreenViewerProps> = ({
           </div>
         </div>
 
-        {/* Screen Display Container */}
+        {/* Screen Display Container (auto-frames portrait & landscape to exact device aspect ratio) */}
         <div
-          className="relative rounded-[2.6rem] bg-black overflow-hidden flex items-center justify-center shadow-inner border border-slate-800/80 transition-all"
-          style={{
-            height: isCompact ? 'min(65vh, 560px)' : 'min(76vh, 740px)',
-            aspectRatio: meta
-              ? `${meta.physicalWidth || meta.width} / ${meta.physicalHeight || meta.height}`
-              : '9 / 19.5',
-            maxWidth: '100%',
-          }}
+          className="relative rounded-[2.4rem] bg-black overflow-hidden flex items-center justify-center shadow-inner border border-slate-800/80 transition-all"
+          style={(() => {
+            const w = meta?.physicalWidth || meta?.width || 1080;
+            const h = meta?.physicalHeight || meta?.height || 2340;
+            const isLandscape = w > h;
+            return isLandscape
+              ? {
+                  width: isCompact ? 'min(44vw, 560px)' : 'min(62vw, 760px)',
+                  aspectRatio: `${w} / ${h}`,
+                  maxHeight: isCompact ? '65vh' : '76vh',
+                }
+              : {
+                  height: isCompact ? 'min(65vh, 560px)' : 'min(76vh, 740px)',
+                  aspectRatio: `${w} / ${h}`,
+                  maxWidth: '100%',
+                };
+          })()}
         >
-          {/* Static Specular Glass Glare (pointer-events-none, 0% CPU cost) */}
+          {/* Static Specular Glass Glare (suppressed during active streaming for max compositor FPS) */}
           <div
-            className="absolute inset-0 pointer-events-none z-20"
+            className="absolute inset-0 pointer-events-none z-20 streaming-glare-overlay"
             style={{
               background:
                 'linear-gradient(135deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.01) 30%, transparent 60%)',
@@ -490,7 +498,7 @@ export const ScreenViewer: React.FC<ScreenViewerProps> = ({
             onPointerUp={handlePointerUp}
             onPointerCancel={() => { dragStartRef.current = null; lastCoordsRef.current = null; }}
             onContextMenu={(e) => e.preventDefault()}
-            className={`w-full h-full cursor-pointer touch-none transition-opacity duration-200 ${
+            className={`w-full h-full object-contain cursor-pointer touch-none transition-opacity duration-200 streaming-video-canvas ${
               isStreaming ? 'opacity-100' : 'opacity-0 absolute pointer-events-none'
             }`}
           />
@@ -654,13 +662,13 @@ export const ScreenViewer: React.FC<ScreenViewerProps> = ({
                   Ready to Mirror
                 </h3>
                 <p className="text-xs text-slate-400 max-w-[250px] leading-relaxed">
-                  Select your device and click <strong className="text-indigo-400 font-semibold">Start Mirror</strong> for 60 FPS hardware streaming.
+                  Select a USB device and click <strong className="text-rose-400 font-semibold">Start Mirror</strong>, or pair via QR in Aether Companion for wireless streaming.
                 </p>
               </div>
 
               <div className="flex items-center gap-2 text-[11px] text-slate-300 bg-slate-900/80 px-3.5 py-1.5 rounded-full border border-slate-700/70 shadow-lg backdrop-blur-md">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
-                <span>Zero-Latency WebCodecs Ready</span>
+                <span>Low-Latency WebCodecs Ready</span>
               </div>
             </div>
           )}

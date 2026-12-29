@@ -215,7 +215,7 @@ export const DeviceTabBar: React.FC<DeviceTabBarProps> = ({
               {typeof latencyMs === 'number' && (
                 <div
                   className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg text-[10px] font-mono bg-white/5 border border-white/10 text-slate-300"
-                  title={`Adaptive Bitrate & Latency: ${latencyMs}ms RTT (${qualityTier || 'auto'})`}
+                  title={`Dashboard to local server: ${latencyMs}ms RTT (${qualityTier || 'auto'})`}
                 >
                   <Activity className="w-3 h-3 text-indigo-400" />
                   <span

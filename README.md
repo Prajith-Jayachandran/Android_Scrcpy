@@ -65,7 +65,7 @@ If the desktop app does not open, run `aether-mirror` from a terminal. The launc
 
 ## First login
 
-For a source checkout use `npm ci`, `npm run build` and `npm start` after HTTPS setup. For a desktop installation use the launcher. Visit [Aether Mirror](https://127.0.0.1:3000). The first launch creates the owner username and a unique password of at least 12 characters. Password records include a salted SHA-512 digest and the stronger Argon2id verifier; plaintext credentials are never stored.
+For a source checkout use `npm ci`, `npm run build` and `npm start` after HTTPS setup. For a desktop installation use the launcher. Visit [Aether Mirror](https://127.0.0.1:3000). The first launch creates the owner username and a unique password of at least 12 characters. Both modes require owner login. The account stores a salted Argon2id-derived HMAC verifier bound to the username. Legacy records migrate after successful login, preserving the vault key.
 
 Start only the phones you want to share. PC audio starts off. Use **Lock for privacy** to close the entire session before a private call. You will need your password to reopen it. Automatic lock occurs after 15 minutes of inactivity and after eight hours regardless of activity.
 

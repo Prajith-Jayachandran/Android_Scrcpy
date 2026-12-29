@@ -99,16 +99,19 @@ export async function fetchMcpToken(deviceId: string, reset = false): Promise<{ 
   return res.json();
 }
 
-export async function unlock(username:string,password:string) {
+export async function unlock(username:string,password:string,mode:'mirror'|'re') {
   if (location.protocol !== 'https:') throw Error('Secure connection required');
   const response = await fetch('/secure/unlock',{method:'POST',cache:'no-store',
-    headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})});
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password,mode})});
   if (!response.ok) throw Error('Unavailable');
   const credentials: Credentials = await response.json();
-  const key = await crypto.subtle.importKey('raw',bytes(credentials.vault),'AES-GCM',false,['encrypt','decrypt']);
   const command = await crypto.subtle.importKey('raw',bytes(credentials.command),
     {name:'HMAC',hash:'SHA-256'},false,['sign']);
-  current = {key, bearer:credentials.bearer, records:await loadVault(key)};
+  forget();
+  if (mode === 're') {
+    const key = await crypto.subtle.importKey('raw',bytes(credentials.vault),'AES-GCM',false,['encrypt','decrypt']);
+    current = {key, bearer:credentials.bearer, records:await loadVault(key)};
+  }
   return {command, ticket:credentials.ticket};
 }
 

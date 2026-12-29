@@ -12,7 +12,7 @@ Secure Mode runs locally with one signed-in dashboard. The browser and local Nod
 | 4 | Transport policy | TLS 1.3 only. No plaintext fallback. |
 | 5 | Request trust | Exact Host and Origin on upgrades and writes. Block framing. Production bootstrap scripts use content hashes. |
 | 6 | Owner authentication | One-time local username plus password setup; password is at least 12 characters and no shared default exists. |
-| 7 | Password records | A salted SHA-512 digest is stored for the requested password representation, alongside the stronger Argon2id verifier used for authentication. Plaintext is never stored. |
+| 7 | Password records | Both modes require owner login. The account stores a salted Argon2id-derived HMAC verifier bound to the username. Legacy records migrate after successful login, preserving the vault key. |
 | 8 | Session isolation | A single active dashboard, random 256-bit upload bearer and independent WebSocket signing key. No credentials in URLs or browser storage. |
 | 9 | Device authorization | Require USB transport metadata, ADB authorization and a signed stream start. Sync All and file transfers only target selected streams. |
 | 10 | Stream isolation | Connection-local session map. Check the current stream object and device grant before sending frames. No client-wide broadcasts. |
